@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Kamu perlu nick terdaftar untuk masuk ke channel itu.",
     "kernel.479.illegal-channel-name": "Nama channel tidak sah",
     "kernel.480.join-throttled": "Tidak dapat masuk channel (+j): terlalu banyak yang masuk, coba lagi nanti",
+    "kernel.480.talk-delay": "Tunggu {{seconds}} detik sebelum bisa bicara di {{channel}}",
     "kernel.482.not-channel-operator": "Kamu bukan operator channel",
     "kernel.484.cannot-kick-service": "Tidak dapat menendang atau menghapus op layanan jaringan",
     "kernel.489.not-voiced-or-op": "Kamu tidak memiliki voice maupun status operator channel",

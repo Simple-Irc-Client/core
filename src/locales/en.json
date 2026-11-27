@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "You need a registered nick to join that channel.",
     "kernel.479.illegal-channel-name": "Illegal channel name",
     "kernel.480.join-throttled": "Cannot join the channel (+j): too many joins, try again later",
+    "kernel.480.talk-delay": "Wait {{seconds}}s before you can talk in {{channel}}",
     "kernel.482.not-channel-operator": "You're not channel operator",
     "kernel.484.cannot-kick-service": "Cannot kick or deop a network service",
     "kernel.489.not-voiced-or-op": "You are neither voiced nor a channel operator",

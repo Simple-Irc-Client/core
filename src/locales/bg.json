@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Нужен ти е регистриран ник, за да влезеш в този канал.",
     "kernel.479.illegal-channel-name": "Невалидно име на канал",
     "kernel.480.join-throttled": "Не можеш да влезеш в канала (+j): твърде много влизания, опитай по-късно",
+    "kernel.480.talk-delay": "Изчакай {{seconds}} с, преди да можеш да пишеш в {{channel}}",
     "kernel.482.not-channel-operator": "Не си оператор на канала",
     "kernel.484.cannot-kick-service": "Не можеш да изгониш или да махнеш оп на мрежова услуга",
     "kernel.489.not-voiced-or-op": "Нямаш нито войс, нито оператор в канала",

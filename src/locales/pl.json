@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Wymagany jest zarejestrowany nick aby dołączyć do tego kanału",
     "kernel.479.illegal-channel-name": "Niedozwolona nazwa kanału",
     "kernel.480.join-throttled": "Nie możesz dołączyć do kanału (+j): zbyt wiele wejść, spróbuj później",
+    "kernel.480.talk-delay": "Poczekaj {{seconds}} s, zanim napiszesz na {{channel}}",
     "kernel.482.not-channel-operator": "Nie jesteś operatorem kanału",
     "kernel.484.cannot-kick-service": "Nie można wyrzucić ani odebrać opa serwisowi sieci",
     "kernel.489.not-voiced-or-op": "Nie masz voice ani uprawnień operatora kanału",

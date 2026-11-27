@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Ai nevoie de un nick înregistrat pentru a intra pe acel canal.",
     "kernel.479.illegal-channel-name": "Nume de canal nepermis",
     "kernel.480.join-throttled": "Nu poți intra pe canal (+j): prea multe intrări, încearcă mai târziu",
+    "kernel.480.talk-delay": "Așteaptă {{seconds}} s înainte de a putea scrie pe {{channel}}",
     "kernel.482.not-channel-operator": "Nu ești operator pe canal",
     "kernel.484.cannot-kick-service": "Nu poți da afară sau lua op-ul unui serviciu al rețelei",
     "kernel.489.not-voiced-or-op": "Nu ai nici voice, nici statut de operator pe canal",

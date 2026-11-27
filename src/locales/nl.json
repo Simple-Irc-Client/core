@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Je hebt een geregistreerde nick nodig om dat kanaal te betreden.",
     "kernel.479.illegal-channel-name": "Ongeldige kanaalnaam",
     "kernel.480.join-throttled": "Kan kanaal niet betreden (+j): te veel joins, probeer het later opnieuw",
+    "kernel.480.talk-delay": "Wacht {{seconds}} s voordat je in {{channel}} kunt praten",
     "kernel.482.not-channel-operator": "Je bent geen kanaaloperator",
     "kernel.484.cannot-kick-service": "Een netwerkdienst kan niet worden gekickt of gedeopt",
     "kernel.489.not-voiced-or-op": "Je hebt geen voice en bent geen kanaaloperator",

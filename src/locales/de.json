@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Für diesen Channel brauchst du einen registrierten Nick.",
     "kernel.479.illegal-channel-name": "Ungültiger Channelname",
     "kernel.480.join-throttled": "Betreten nicht möglich (+j): zu viele Beitritte, versuche es später erneut",
+    "kernel.480.talk-delay": "Warte {{seconds}} s, bevor du in {{channel}} schreiben kannst",
     "kernel.482.not-channel-operator": "Du bist kein Channel-Operator",
     "kernel.484.cannot-kick-service": "Ein Netzwerkdienst kann nicht hinausgeworfen oder deoppt werden",
     "kernel.489.not-voiced-or-op": "Du hast weder Voice noch bist du Channel-Operator",

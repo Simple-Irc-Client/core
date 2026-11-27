@@ -216,6 +216,44 @@ describe('dedicated numeric handlers', () => {
     });
   });
 
+  describe('480 ERR_DELAYED', () => {
+    it('shows Bahamut\'s talk delay as an error in that channel\'s window, translated', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation((name) => name === '#chan');
+
+      handle(':atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #chan');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: '#chan',
+        message: 'Poczekaj 10 s, zanim napiszesz na #chan',
+        category: MessageCategory.error,
+      });
+    });
+
+    it('shows Bahamut\'s talk delay in the current window when that channel is not open', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => false);
+
+      handle(':atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #chan');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current', category: MessageCategory.error });
+    });
+
+    it('shows UnrealIRCd\'s join throttle as an error in the current window, translated', () => {
+      handle(':server 480 mynick #chan :Cannot join channel (+j) - throttle exceeded, try again later');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: '#current',
+        message: '#chan: Nie możesz dołączyć do kanału (+j): zbyt wiele wejść, spróbuj później',
+        category: MessageCategory.error,
+      });
+    });
+
+    it('keeps a server\'s own wording', () => {
+      handle(':server 480 mynick #chan :Slow down');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current', message: '#chan: Slow down', category: MessageCategory.error });
+    });
+  });
+
   it('931 shows the anti-spambot notice sent on connect as info in Status', () => {
     handle(':hulk.sad.cinemageddon.net 931 rw :Malicious bots, spammers, and other automated systems of dubious origin are NOT welcome here.');
 

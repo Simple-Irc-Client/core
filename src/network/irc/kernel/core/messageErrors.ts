@@ -2,6 +2,7 @@ import i18next from '@/app/i18n';
 import { STATUS_CHANNEL } from '@/config/config';
 import { type IrcContext, type IrcHandlers, joinParamsAndText } from '@/network/irc/kernel/context';
 import { replyWindow, showReply } from '@/network/irc/kernel/replies';
+import { showNumericReply } from '@/network/irc/kernel/unhandled';
 import { existChannel } from '@features/channels/store/channels';
 import { handlePeerOffline } from '@features/e2ee/session';
 import { MessageCategory } from '@shared/types';
@@ -12,6 +13,8 @@ const ERR_NORECIPIENT = '411';
 const ERR_NOTEXTTOSEND = '412';
 const ERR_MSGNEEDREGGEDNICK = '415';
 const ERR_TARGETTOOFAST = '439';
+// Bahamut (DALnet) and UnrealIRCd use 480 for different delays
+const ERR_DELAYED = '480';
 const ERR_NONONREG = '486';
 const ERR_CANTSENDTOUSER = '531';
 const RPL_TARGUMODEG = '716';
@@ -23,6 +26,8 @@ const CALLER_ID_TEXTS: Record<string, string> = {
   'is in +g mode (server-side ignore.)': 'kernel.716.caller-id-blocked',
   'has been informed that you messaged them.': 'kernel.717.caller-id-notified',
 };
+
+const BAHAMUT_TALK_DELAY_TEXT = /^You need to wait (?<seconds>\d+) seconds before being able to talk in (?<channel>\S+)$/;
 
 // :server 401 mynick target :No such nick/channel
 export const onRaw401 = (ctx: IrcContext): void => {
@@ -133,6 +138,24 @@ export const onRaw439 = (ctx: IrcContext): void => {
   });
 };
 
+// Bahamut names the channel only in the text, so the refusal is shown in that channel's window
+// :atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #channel
+// UnrealIRCd's join throttle: :server 480 mynick #channel :Cannot join channel (+j) - throttle exceeded, try again later
+export const onRaw480 = (ctx: IrcContext): void => {
+  const { seconds, channel } = BAHAMUT_TALK_DELAY_TEXT.exec(ctx.paramsAndText().text)?.groups ?? {};
+
+  if (seconds === undefined || channel === undefined) {
+    showNumericReply(ctx);
+    return;
+  }
+
+  showReply(ctx, {
+    message: i18next.t('kernel.480.talk-delay', { seconds, channel }),
+    target: existChannel(channel) ? channel : replyWindow(ctx),
+    category: MessageCategory.error,
+  });
+};
+
 // In the DM window with that user when it is open, where the message was typed
 // :server 486 mynick nick :You must log in with services to message this user
 // :server 531 mynick nick :You are not permitted to send private messages to this user
@@ -172,6 +195,7 @@ export const handlers: IrcHandlers = {
   [ERR_NOTEXTTOSEND]: onRaw412,
   [ERR_MSGNEEDREGGEDNICK]: onRaw415,
   [ERR_TARGETTOOFAST]: onRaw439,
+  [ERR_DELAYED]: onRaw480,
   [ERR_NONONREG]: onPrivateMessageRefused,
   [ERR_CANTSENDTOUSER]: onPrivateMessageRefused,
   [RPL_TARGUMODEG]: onCallerIdReply,
