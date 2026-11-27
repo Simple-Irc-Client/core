@@ -1,5 +1,6 @@
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
-import { ircSendAlisListRequest } from '@/network/irc/network';
+import { isBouncerControlConnection } from '@/network/irc/bouncer';
+import { ircSendAlisListRequest, ircSendList } from '@/network/irc/network';
 import { showNumericReply, translateKnownText } from '@/network/irc/kernel/unhandled';
 import {
   getAlisMode,
@@ -16,6 +17,22 @@ const RPL_TRYAGAIN = '263';
 const RPL_LISTSTART = '321';
 const RPL_LIST = '322';
 const RPL_ENDOFLIST = '323';
+const ERR_UNKNOWNERROR = '400';
+
+let isChannelListRequested = false;
+
+/** Once per connection, at the end of the registration burst: by then ISUPPORT tells the bouncer's own connection, which has no channels */
+export const requestChannelListOnRegistration = (): void => {
+  if (isChannelListRequested || isBouncerControlConnection()) {
+    return;
+  }
+  isChannelListRequested = true;
+  ircSendList();
+};
+
+export const resetChannelListRequest = (): void => {
+  isChannelListRequested = false;
+};
 
 // :insomnia.pirc.pl 321 dsfdsfdsfsdfdsfsdfaas Channel :Users  Name
 export const onRaw321 = (): void => {
@@ -53,8 +70,9 @@ export const onRaw323 = (): void => {
 };
 
 // :uranium.libera.chat 263 mynick LIST :This command could not be completed because it has been used recently, and is rate-limited.
-// Answers whichever command was rate-limited: only a refused LIST ends the wait for the channel list
-export const onRaw263 = (ctx: IrcContext): void => {
+// :bouncer 400 * LIST :Cannot interact with channels and users on the bouncer connection. Did you mean to use a specific network?
+// Answers whichever command was refused: only a refused LIST ends the wait for the channel list
+export const onCommandRefused = (ctx: IrcContext): void => {
   const [, command] = ctx.line;
   if (command?.toUpperCase() === 'LIST') {
     setChannelListRefused(translateKnownText(ctx.command, ctx.paramsAndText().text));
@@ -63,7 +81,8 @@ export const onRaw263 = (ctx: IrcContext): void => {
 };
 
 export const handlers: IrcHandlers = {
-  [RPL_TRYAGAIN]: onRaw263,
+  [RPL_TRYAGAIN]: onCommandRefused,
+  [ERR_UNKNOWNERROR]: onCommandRefused,
   [RPL_LISTSTART]: onRaw321,
   [RPL_LIST]: onRaw322,
   [RPL_ENDOFLIST]: onRaw323,

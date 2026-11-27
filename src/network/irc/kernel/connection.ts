@@ -3,6 +3,7 @@ import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
+import { resetChannelListRequest } from '@/network/irc/kernel/core/list';
 import { toUsername } from '@/network/irc/helpers';
 import { forgetGatewaySession, hasGatewaySession, rememberGatewaySession, takeExpectedGatewayHello } from '@/network/irc/gatewaySession';
 import { clearSavedCredentials, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopKeepalive } from '@/network/irc/network';
@@ -64,9 +65,10 @@ export const handleConnected = (): void => {
   setIsConnected(true);
   setConnectedTime(Math.floor(Date.now() / 1000));
 
-  // Friends re-subscribe once, at end of MOTD
+  // Friends re-subscribe and the channel list is asked for once, at end of MOTD
   resetFriendsSubscription();
   resetDmPresenceSubscription();
+  resetChannelListRequest();
 
   startKeepalive();
 

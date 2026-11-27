@@ -9,6 +9,13 @@ import * as channelListFile from '@features/channels/store/channelList';
 import * as networkFile from '@/network/irc/network';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+import { MessageCategory } from '@shared/types';
+
+const captureMessage = vi.fn();
+vi.mock('@sentry/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/react')>()),
+  captureMessage: (...args: unknown[]) => captureMessage(...args),
+}));
 
 describe('kernel core/list', () => {
   setupKernelTest();
@@ -252,6 +259,44 @@ describe('kernel core/list', () => {
       startWaitingForList();
 
       new Kernel({ type: 'raw', line: `:uranium.libera.chat 263 afp WHO :${RATE_LIMITED}` }).handle();
+
+      expect(channelListFile.useChannelListStore.getState()).toMatchObject({ finished: false, refusal: undefined });
+    });
+  });
+
+  describe('ERR_UNKNOWNERROR (400)', () => {
+    const BOUNCER_REFUSAL = 'Cannot interact with channels and users on the bouncer connection. Did you mean to use a specific network?';
+    const REFUSED_LIST = `@simpleircclient.com/seq=24 :193.58.122.24 400 * LIST :${BOUNCER_REFUSAL}`;
+
+    const startWaitingForList = (): void => {
+      channelListFile.useChannelListStore.setState({ channels: [], finished: false, refusal: undefined, alisMode: false });
+    };
+
+    it('ends the wait for a refused LIST with the server\'s reason', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: REFUSED_LIST }).handle();
+
+      expect(channelListFile.useChannelListStore.getState()).toMatchObject({ finished: true, refusal: BOUNCER_REFUSAL });
+    });
+
+    it('shows the refusal as an error, without reporting the numeric as unhandled', () => {
+      const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      captureMessage.mockClear();
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: REFUSED_LIST }).handle();
+
+      expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ message: `LIST: ${BOUNCER_REFUSAL}`, category: MessageCategory.error }));
+      expect(captureMessage).not.toHaveBeenCalled();
+    });
+
+    it('leaves the channel list waiting when another command fails', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: ':irc.example 400 afp WHO :Something went wrong' }).handle();
 
       expect(channelListFile.useChannelListStore.getState()).toMatchObject({ finished: false, refusal: undefined });
     });
