@@ -5,7 +5,6 @@ import { handleConnected } from '@/network/irc/kernel/connection';
 import { onRegisteredAs } from '@features/nickRegain/nickRegain';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { showReply } from '@/network/irc/kernel/replies';
-import { ircSendList } from '@/network/irc/network';
 import { setAddMessageToAllChannels } from '@features/channels/store/channels';
 import { getCurrentNick, getIsWizardCompleted, isSameName, setNick, setWizardProgress } from '@features/settings/store/settings';
 import { MessageCategory } from '@shared/types';
@@ -46,8 +45,6 @@ export const onRaw001 = (ctx: IrcContext): void => {
     target: STATUS_CHANNEL,
     category: MessageCategory.info,
   });
-
-  ircSendList();
 };
 
 // :netsplit.pirc.pl 002 SIC-test :Your host is netsplit.pirc.pl, running version UnrealIRCd-6.0.3

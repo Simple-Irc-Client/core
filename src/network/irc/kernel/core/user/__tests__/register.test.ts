@@ -212,7 +212,8 @@ describe('kernel core/user/register', () => {
 
     new Kernel({ type: 'raw', line }).handle();
 
-    expect(mockIrcSendList).toBeCalledTimes(1);
+    // Asked for at the end of MOTD, once ISUPPORT says whether this connection has channels
+    expect(mockIrcSendList).not.toHaveBeenCalled();
 
     expect(mockSetAddMessage).toHaveBeenNthCalledWith(1, expect.objectContaining({ target: DEBUG_CHANNEL, message: `>> ${line}` }));
     expect(mockSetAddMessage).toHaveBeenNthCalledWith(2, expect.objectContaining({ target: STATUS_CHANNEL, message: 'Welcome to the pirc.pl IRC Network SIC-test!~SIC-test@1.1.1.1' }));

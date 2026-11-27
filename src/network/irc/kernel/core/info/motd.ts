@@ -1,5 +1,6 @@
 import { STATUS_CHANNEL } from '@/config/config';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
+import { requestChannelListOnRegistration } from '@/network/irc/kernel/core/list';
 import { showReply } from '@/network/irc/kernel/replies';
 import { subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
 import { subscribeFriendsOnRegistration } from '@features/friends/friends';
@@ -49,10 +50,7 @@ export const onRaw376 = (ctx: IrcContext): void => {
     category: MessageCategory.motd,
   });
 
-  // 005 limits are known by now
-  subscribeFriendsOnRegistration();
-  subscribeDmPresenceOnRegistration();
-  watchWantedNick();
+  onRegistrationBurstEnd();
 };
 
 // :server 422 mynick :MOTD File is missing
@@ -67,9 +65,15 @@ export const onRaw422 = (ctx: IrcContext): void => {
   });
 
   // No MOTD still ends the registration burst
+  onRegistrationBurstEnd();
+};
+
+// 005 limits are known by now
+const onRegistrationBurstEnd = (): void => {
   subscribeFriendsOnRegistration();
   subscribeDmPresenceOnRegistration();
   watchWantedNick();
+  requestChannelListOnRegistration();
 };
 
 export const handlers: IrcHandlers = {
