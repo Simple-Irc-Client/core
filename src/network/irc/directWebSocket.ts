@@ -1,5 +1,6 @@
 import { type Server } from './servers';
 import { parseServer } from './helpers';
+import { formatHostPort } from './hostPort';
 import { encryptString, decryptString, isEncryptionAvailable } from '@/network/encryption';
 
 let directSocket: WebSocket | null = null;
@@ -69,7 +70,7 @@ export const initDirectWebSocket = (server: Server): void => {
     wsUrl = server.websocketUrl;
   } else {
     const protocol = server.tls ? 'wss:' : 'ws:';
-    wsUrl = `${protocol}//${parsedServer.host}:${parsedServer.port}`;
+    wsUrl = `${protocol}//${formatHostPort(parsedServer.host, parsedServer.port)}`;
   }
 
   if (import.meta.env.DEV) {
