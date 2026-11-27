@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Norint prisijungti prie to kanalo, reikia registruoto nick.",
     "kernel.479.illegal-channel-name": "Netinkamas kanalo pavadinimas",
     "kernel.480.join-throttled": "Negalima prisijungti prie kanalo (+j): per daug prisijungimų, bandyk vėliau",
+    "kernel.480.talk-delay": "Palauk {{seconds}} s, kol galėsi rašyti kanale {{channel}}",
     "kernel.482.not-channel-operator": "Tu nesi kanalo operatorius",
     "kernel.484.cannot-kick-service": "Negalima išmesti tinklo paslaugos ar atimti jos op",
     "kernel.489.not-voiced-or-op": "Neturi nei voice, nei kanalo operatoriaus teisių",

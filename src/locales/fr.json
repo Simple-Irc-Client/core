@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "Il faut un pseudo enregistré pour rejoindre ce salon.",
     "kernel.479.illegal-channel-name": "Nom de salon invalide",
     "kernel.480.join-throttled": "Impossible de rejoindre (+j) : trop d'entrées, réessayez plus tard",
+    "kernel.480.talk-delay": "Attendez {{seconds}} s avant de pouvoir parler sur {{channel}}",
     "kernel.482.not-channel-operator": "Vous n'êtes pas opérateur du salon",
     "kernel.484.cannot-kick-service": "Impossible d'expulser ou de retirer l'opérateur d'un service du réseau",
     "kernel.489.not-voiced-or-op": "Vous n'avez ni la voix ni le statut d'opérateur du salon",

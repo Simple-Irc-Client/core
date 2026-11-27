@@ -205,6 +205,7 @@
     "kernel.477.you-need-a-registered-nick-to-join-that-channel": "O kanala katılmak için kayıtlı bir nick gerekiyor.",
     "kernel.479.illegal-channel-name": "Geçersiz kanal adı",
     "kernel.480.join-throttled": "Kanala katılınamıyor (+j): çok fazla katılım, daha sonra yeniden dene",
+    "kernel.480.talk-delay": "{{channel}} kanalında konuşabilmek için {{seconds}} sn bekle",
     "kernel.482.not-channel-operator": "Kanal operatörü değilsin",
     "kernel.484.cannot-kick-service": "Bir ağ servisi atılamaz veya op'u alınamaz",
     "kernel.489.not-voiced-or-op": "Ne voice'un ne de kanal operatörlüğün var",
