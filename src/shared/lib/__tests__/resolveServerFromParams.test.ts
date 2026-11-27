@@ -281,6 +281,30 @@ describe('resolveServerFromParams', () => {
       }));
     });
 
+    it('should parse wss:// with a bracketed IPv6 host and port', () => {
+      vi.mocked(queryParams.getServerParam).mockReturnValue('wss://[2a05:b0c6:5006:b75c::17]:48000');
+
+      const result = resolveServerFromParams();
+
+      expect(result).toEqual(expect.objectContaining({
+        network: '2a05:b0c6:5006:b75c::17',
+        servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+        websocketUrl: 'wss://[2a05:b0c6:5006:b75c::17]:48000/',
+      }));
+    });
+
+    it('should not read the last group of a bare IPv6 host as its port', () => {
+      vi.mocked(queryParams.getServerParam).mockReturnValue('wss://2a05:b0c6:5006:b75c::17');
+
+      const result = resolveServerFromParams();
+
+      expect(result).toEqual(expect.objectContaining({
+        network: '2a05:b0c6:5006:b75c::17',
+        servers: ['2a05:b0c6:5006:b75c::17'],
+        websocketUrl: 'wss://[2a05:b0c6:5006:b75c::17]/',
+      }));
+    });
+
     it('should handle protocol prefix without port', () => {
       vi.mocked(queryParams.getServerParam).mockReturnValue('ircs://irc.secure.com');
 

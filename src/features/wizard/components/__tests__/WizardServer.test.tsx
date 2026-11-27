@@ -524,6 +524,22 @@ describe('WizardServer', () => {
       );
     });
 
+    it('should bracket an IPv6 custom host in the websocket URL and server address', () => {
+      render(<WizardServer />);
+
+      fireEvent.change(screen.getByPlaceholderText('wizard.server.host'), { target: { value: '2a05:b0c6:5006:b75c::17' } });
+      fireEvent.change(screen.getByPlaceholderText('wizard.server.port'), { target: { value: '48000' } });
+      fireEvent.click(screen.getByText('wizard.server.connectionType.websocket'));
+      fireEvent.click(screen.getByText('wizard.server.button.next'));
+
+      expect(settingsStore.setServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+          websocketUrl: 'wss://[2a05:b0c6:5006:b75c::17]:48000/',
+        })
+      );
+    });
+
     it('should include custom port in servers array for backend', () => {
       vi.mocked(settingsStore.getCurrentNick).mockReturnValue('TestNick');
       render(<WizardServer />);

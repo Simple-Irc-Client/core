@@ -1,6 +1,7 @@
 import { defaultQuitMessage, localBackendHost, localBackendPort, localBackendPath, encryptionKey, gatewayHost, gatewayPort, gatewayPath, isGatewayMode } from '@/config/config';
 import { type Server } from './servers';
 import { parseServer } from './helpers';
+import { formatHostPort } from './hostPort';
 import { resetCapabilityState, isCapabilityEnabled } from './capabilities';
 import { setSaslCredentials, resetSaslState, clearSaslCredentials, saveSaslCredentialsForReconnect, restoreSaslCredentials, clearSavedCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
 import { clearServiceRequests, noteServiceRequest } from './serviceRequests';
@@ -350,7 +351,7 @@ const withTLS = (currentServer: Server, port: number): Server => {
   if (host === undefined || host === '') {
     throw new Error('Unable to connect to IRC network - server host is empty');
   }
-  return { ...currentServer, tls: true, servers: [`${host}:${port}`] };
+  return { ...currentServer, tls: true, servers: [formatHostPort(host, port)] };
 };
 
 /** NickServ fallback when SASL isn't available. */

@@ -1,8 +1,9 @@
-import { defaultIRCPort, defaultMaxPermission } from '@/config/config';
+import { defaultIRCPort, defaultMaxPermission, defaultTlsIRCPort } from '@/config/config';
+import { splitHostPort } from './hostPort';
 import { type Server } from './servers';
 import { type UserMode, type Nick, type ParsedIrcRawMessage, type SingleServer, type ChannelMode } from '@shared/types';
 
-/** "host", "host:port", "+host" or "+host:port" ("+" = TLS; default ports 6667 / 6697). */
+/** "host", "host:port" or "[ipv6]:port", each optionally "+"-prefixed ("+" = TLS; default ports 6667 / 6697). */
 export const parseServer = (currentServer?: Server): SingleServer | undefined => {
   if (currentServer === undefined || currentServer.servers?.length === 0) {
     return undefined;
@@ -21,14 +22,9 @@ export const parseServer = (currentServer?: Server): SingleServer | undefined =>
     serverString = serverString.substring(1);
   }
 
-  let serverHost: string | undefined = serverString;
-  let serverPort: string | undefined = tls ? '6697' : `${defaultIRCPort}`;
+  const { host, port } = splitHostPort(serverString);
 
-  if (serverString.includes(':')) {
-    [serverHost, serverPort] = serverString.split(':', 2);
-  }
-
-  return { host: serverHost, port: Number.parseInt(serverPort || `${defaultIRCPort}`, 10), tls };
+  return { host, port: port ?? (tls ? defaultTlsIRCPort : defaultIRCPort), tls };
 };
 
 /** The reverse of unescapeTagValue, for tag values we send */

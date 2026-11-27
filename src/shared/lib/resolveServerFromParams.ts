@@ -1,6 +1,7 @@
 import { servers, type Server, type ConnectionType } from '@/network/irc/servers';
 import { getServerParam, getPortParam, getTlsParam } from './queryParams';
 import { isPrivateHost } from './utils';
+import { formatHostPort, splitHostPort, toUrlHost } from '@/network/irc/hostPort';
 
 interface ParsedServer {
   host: string;
@@ -36,27 +37,7 @@ const parseServerParam = (serverParam: string): ParsedServer => {
     host = host.slice(0, -1);
   }
 
-  // Bracketed IPv6 without a port (e.g. [::1]) has no server:port split
-  const hasBracketedIpv6 = host.startsWith('[');
-  if (hasBracketedIpv6 && host.includes(']:')) {
-    const bracketEnd = host.indexOf(']:');
-    const possiblePort = host.slice(bracketEnd + 2);
-    const port = Number.parseInt(possiblePort, 10);
-    if (!Number.isNaN(port) && port > 0 && port <= 65535) {
-      return { host: host.slice(0, bracketEnd + 1), port, tls, connectionType };
-    }
-  } else if (!hasBracketedIpv6) {
-    const lastColonIndex = host.lastIndexOf(':');
-    if (lastColonIndex > 0) {
-      const possiblePort = host.slice(lastColonIndex + 1);
-      const port = Number.parseInt(possiblePort, 10);
-      if (!Number.isNaN(port) && port > 0 && port <= 65535) {
-        return { host: host.slice(0, lastColonIndex), port, tls, connectionType };
-      }
-    }
-  }
-
-  return { host, port: undefined, tls, connectionType };
+  return { ...splitHostPort(host), tls, connectionType };
 };
 
 export const isKnownServerParam = (): boolean => {
@@ -90,7 +71,7 @@ export const resolveServerFromParams = (): Server | undefined => {
     return undefined;
   }
 
-  const serverAddress = portParam ? `${host}:${portParam}` : host;
+  const serverAddress = portParam ? formatHostPort(host, portParam) : host;
 
   if (connectionType === 'websocket') {
     const protocol = tlsParam ? 'wss' : 'ws';
@@ -102,7 +83,7 @@ export const resolveServerFromParams = (): Server | undefined => {
       network: host,
       servers: [serverAddress],
       tls: tlsParam ?? true,
-      websocketUrl: `${protocol}://${host}${portSuffix}/`,
+      websocketUrl: `${protocol}://${toUrlHost(host)}${portSuffix}/`,
     };
   }
 

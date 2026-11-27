@@ -14,23 +14,6 @@ vi.mock('@/network/encryption', () => ({
   isEncryptionAvailable: () => mockIsEncryptionAvailable(),
 }));
 
-// Mock helpers module
-vi.mock('../helpers', () => ({
-  parseServer: vi.fn((server: Server) => {
-    if (!server || !server.servers || server.servers.length === 0) {
-      return undefined;
-    }
-    const serverStr = server.servers[0];
-    if (!serverStr) return undefined;
-    const [hostPart, portPart] = serverStr.split(':');
-    return {
-      host: hostPart,
-      port: portPart ? Number.parseInt(portPart, 10) : 6667,
-      tls: server.tls ?? false,
-    };
-  }),
-}));
-
 // Mock WebSocket interface
 interface MockWebSocket {
   url: string;
@@ -125,6 +108,21 @@ describe('directWebSocket', () => {
 
       expect(lastCreatedSocket).toBeDefined();
       expect(lastCreatedSocket?.url).toBe('wss://testnet.example.com:8080');
+    });
+
+    it('should bracket an IPv6 host in the WebSocket URL', () => {
+      const server: Server = {
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+        connectionType: 'websocket',
+        tls: true,
+      };
+
+      directWebSocket.initDirectWebSocket(server);
+
+      expect(lastCreatedSocket?.url).toBe('wss://[2a05:b0c6:5006:b75c::17]:48000');
     });
 
     it('should use ws:// protocol when tls is false', () => {

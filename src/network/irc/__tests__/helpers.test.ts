@@ -92,6 +92,28 @@ describe('helper tests', () => {
         },
         { host: 'irc.example.com', port: 7000, tls: true },
       ],
+      // IPv6 with port
+      [
+        {
+          default: 0,
+          encoding: 'utf8',
+          flags: 19,
+          network: 'test',
+          servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+        },
+        { host: '2a05:b0c6:5006:b75c::17', port: 48000, tls: false },
+      ],
+      // Bare IPv6, TLS with + prefix
+      [
+        {
+          default: 0,
+          encoding: 'utf8',
+          flags: 19,
+          network: 'test',
+          servers: ['+2a05:b0c6:5006:b75c::17'],
+        },
+        { host: '2a05:b0c6:5006:b75c::17', port: 6697, tls: true },
+      ],
       // TLS from server config
       [
         {

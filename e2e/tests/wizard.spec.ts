@@ -234,6 +234,25 @@ test.describe('Wizard', () => {
     await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
   });
 
+  test('a custom IPv6 WebSocket server is dialled at its bracketed address', async ({ page }) => {
+    const attempted = await refuseConnections(page);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `ipv6-${tag}`);
+    await page.getByLabel('Server address').fill('2a05:b0c6:5006:b75c::17');
+    await page.getByLabel('Port').clear();
+    await page.getByLabel('Port').fill('48000');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 15_000 });
+    expect(attempted).toContain('wss://[2a05:b0c6:5006:b75c::17]:48000/');
+    expect(pageErrors).toHaveLength(0);
+  });
+
   test('Go Back from failed connection returns to nick step', async ({ page }) => {
     await page.goto('/');
 

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { type Server, type ConnectionType, servers, serverIcons } from '@/network/irc/servers';
 import { useSettingsStore, getCurrentNick, setWizardStep, setIsConnecting, setServer } from '@features/settings/store/settings';
 import { ircConnect } from '@/network/irc/network';
+import { formatHostPort, splitHostPort, toUrlHost } from '@/network/irc/hostPort';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
 
@@ -30,8 +31,9 @@ const WizardServer = () => {
   const [formServer, setFormServer] = useState<Server | undefined>(savedKnownServer);
   const [open, setOpen] = useState(false);
   const [isCustom, setIsCustom] = useState(savedIsCustom);
-  const [customHost, setCustomHost] = useState(savedIsCustom ? savedServer.servers[0]?.replace(/:\d+$/, '') ?? '' : '');
-  const [customPort, setCustomPort] = useState(savedIsCustom ? savedServer.servers[0]?.match(/:(\d+)$/)?.[1] ?? '6667' : '6667');
+  const savedCustomAddress = savedIsCustom ? splitHostPort(savedServer.servers[0] ?? '') : undefined;
+  const [customHost, setCustomHost] = useState(savedCustomAddress?.host ?? '');
+  const [customPort, setCustomPort] = useState(savedCustomAddress?.port?.toString() ?? '6667');
   const [connectionType, setConnectionType] = useState<ConnectionType>(savedServer?.connectionType ?? 'backend');
   const [serverPassword, setServerPassword] = useState(savedServer?.serverPassword ?? '');
 
@@ -47,7 +49,7 @@ const WizardServer = () => {
     let serverToConnect: Server | undefined;
 
     if (isCustom && customHost) {
-      const hostWithPort = customPort && customPort !== '6667' ? `${customHost}:${customPort}` : customHost;
+      const hostWithPort = customPort && customPort !== '6667' ? formatHostPort(customHost, customPort) : customHost;
       serverToConnect = {
         connectionType,
         default: 0,
@@ -56,7 +58,7 @@ const WizardServer = () => {
         serverPassword: serverPassword || undefined,
         servers: [hostWithPort],
         tls: connectionType === 'websocket', // Default to TLS for WebSocket connections
-        websocketUrl: connectionType === 'websocket' ? `wss://${customHost}${customPort && customPort !== '443' ? `:${customPort}` : ''}/` : undefined,
+        websocketUrl: connectionType === 'websocket' ? `wss://${toUrlHost(customHost)}${customPort && customPort !== '443' ? `:${customPort}` : ''}/` : undefined,
       };
     } else {
       serverToConnect = formServer;
