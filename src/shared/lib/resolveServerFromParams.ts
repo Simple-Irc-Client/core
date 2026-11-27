@@ -67,7 +67,7 @@ export const resolveServerFromParams = (): Server | undefined => {
   }
 
   // Prevents SSRF via the gateway
-  if (isPrivateHost(host)) {
+  if (host === '' || isPrivateHost(host)) {
     return undefined;
   }
 

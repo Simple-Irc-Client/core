@@ -5,6 +5,7 @@ import { encryptString, decryptString, isEncryptionAvailable } from '@/network/e
 
 let directSocket: WebSocket | null = null;
 let isDirectConnectingFlag = false;
+let invalidUrlFailureTimer: ReturnType<typeof setTimeout> | undefined;
 
 let useEncryption = false;
 
@@ -76,7 +77,12 @@ export const initDirectWebSocket = (server: Server): void => {
   if (import.meta.env.DEV) {
     console.log('Direct WebSocket: connecting to', wsUrl);
   }
-  directSocket = new WebSocket(wsUrl);
+  try {
+    directSocket = new WebSocket(wsUrl);
+  } catch (error) {
+    reportInvalidUrl(error);
+    return;
+  }
 
   directSocket.onopen = () => {
     isDirectConnectingFlag = false;
@@ -110,6 +116,17 @@ export const initDirectWebSocket = (server: Server): void => {
     triggerDirectEvent('sic-irc-event', { type: 'close' });
     directSocket = null;
   };
+};
+
+// On a later task, as a socket reports its own failure, so the caller finishes setting up before the close reaches it
+const reportInvalidUrl = (error: unknown): void => {
+  isDirectConnectingFlag = false;
+  const message = error instanceof Error ? error.message : String(error);
+  invalidUrlFailureTimer = setTimeout(() => {
+    invalidUrlFailureTimer = undefined;
+    triggerDirectEvent('sic-irc-event', { type: 'error', line: message });
+    triggerDirectEvent('sic-irc-event', { type: 'close' });
+  }, 0);
 };
 
 const handleIrcMessage = (line: string): void => {
@@ -149,6 +166,8 @@ export const disconnectDirect = (): void => {
 };
 
 const closeDirectSocket = (): void => {
+  clearTimeout(invalidUrlFailureTimer);
+  invalidUrlFailureTimer = undefined;
   if (directSocket) {
     // Handlers removed first so the old socket's late close/error events can't touch its successor
     directSocket.onclose = null;
