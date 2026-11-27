@@ -253,6 +253,22 @@ test.describe('Wizard', () => {
     expect(pageErrors).toHaveLength(0);
   });
 
+  test('a server address the browser cannot dial shows disconnected and Go Back button', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `invalid-url-${tag}`);
+    await page.getByLabel('Server address').fill('irc%example.com');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByText('Disconnected')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
+    expect(pageErrors).toHaveLength(0);
+  });
+
   test('Go Back from failed connection returns to nick step', async ({ page }) => {
     await page.goto('/');
 

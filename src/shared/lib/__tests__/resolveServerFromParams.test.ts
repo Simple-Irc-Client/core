@@ -377,6 +377,11 @@ describe('resolveServerFromParams', () => {
       expect(resolveServerFromParams()).toBeUndefined();
     });
 
+    it('should not resolve a server param that names no host', () => {
+      vi.mocked(queryParams.getServerParam).mockReturnValue('wss://');
+      expect(resolveServerFromParams()).toBeUndefined();
+    });
+
     it('should block ::1 IPv6 loopback', () => {
       vi.mocked(queryParams.getServerParam).mockReturnValue('[::1]');
       expect(resolveServerFromParams()).toBeUndefined();

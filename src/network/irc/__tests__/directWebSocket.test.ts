@@ -125,6 +125,55 @@ describe('directWebSocket', () => {
       expect(lastCreatedSocket?.url).toBe('wss://[2a05:b0c6:5006:b75c::17]:48000');
     });
 
+    describe('when the browser rejects the WebSocket URL', () => {
+      const rejectedServer: Server = {
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['testnet.example.com'],
+        connectionType: 'websocket',
+        websocketUrl: 'wss://rejected.example.com/',
+      };
+
+      const rejectUrls = (): void => {
+        vi.stubGlobal('WebSocket', function rejectingWebSocket(url: string) {
+          throw new SyntaxError(`The URL '${url}' is invalid.`);
+        });
+      };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        rejectUrls();
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.stubGlobal('WebSocket', MockWebSocketClass);
+      });
+
+      it('reports it as a failed connection, after the caller has finished setting up', () => {
+        expect(() => directWebSocket.initDirectWebSocket(rejectedServer)).not.toThrow();
+        expect(eventCallback).not.toHaveBeenCalled();
+        expect(directWebSocket.isDirectConnecting()).toBe(false);
+
+        vi.runAllTimers();
+
+        expect(eventCallback.mock.calls).toStrictEqual([
+          ['sic-irc-event', { type: 'error', line: "The URL 'wss://rejected.example.com/' is invalid." }],
+          ['sic-irc-event', { type: 'close' }],
+        ]);
+      });
+
+      it('does not report it once the connection is superseded', () => {
+        directWebSocket.initDirectWebSocket(rejectedServer);
+        directWebSocket.disconnectDirect();
+
+        vi.runAllTimers();
+
+        expect(eventCallback).not.toHaveBeenCalled();
+      });
+    });
+
     it('should use ws:// protocol when tls is false', () => {
       const server: Server = {
         default: 0,
