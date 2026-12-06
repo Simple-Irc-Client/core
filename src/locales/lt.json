@@ -224,6 +224,7 @@
     "kernel.728": "{{channel}} quiet: {{mask}} (nustatė {{setBy}})",
     "kernel.760": "* {{user}} {{key}}: {{value}}",
     "kernel.908": "Galimi SASL mechanizmai: {{mechanisms}}",
+    "kernel.927.already-in-channel": "Tu jau esi šiame kanale",
     "kernel.chghost": "{{nick}} pakeitė hostą į {{ident}}@{{hostname}}",
     "kernel.setname": "{{nick}} pakeitė tikrąjį vardą į: {{realname}}",
     "kernel.sasl.loggedIn": "Dabar esi prisijungęs kaip {{account}}",

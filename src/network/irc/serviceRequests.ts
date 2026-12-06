@@ -1,4 +1,4 @@
-import { isIrcService } from '@/network/irc/helpers';
+import { isIrcService, toServiceNick } from '@/network/irc/helpers';
 
 /** How long after the user writes to a service its replies still answer that */
 export const SERVICE_REPLY_WINDOW_MS = 15_000;
@@ -13,7 +13,7 @@ const requests = new Map<string, { window: string; at: number }>();
 export const noteServiceRequest = (line: string, window: string, now = Date.now()): void => {
   const target = PRIVMSG_TARGET.exec(line)?.[1];
   if (target !== undefined && isIrcService(target)) {
-    requests.set(target.toLowerCase(), { window, at: now });
+    requests.set(toServiceNick(target).toLowerCase(), { window, at: now });
   }
 };
 

@@ -276,6 +276,15 @@ describe('kernel core/channel/join', () => {
     expect(mockSetAddMessage).toHaveBeenCalledTimes(2);
   });
 
+  it('shows 927 as a join error in the current window, translated', () => {
+    const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(settingsFile, 'getCurrentChannelName').mockImplementation(() => '#current-channel');
+
+    new Kernel({ type: 'raw', line: ':desktop-7nlcko7.local 927 Test #home :Already in the channel.' }).handle();
+
+    expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ target: '#current-channel', message: '#home: Już jesteś na tym kanale', category: MessageCategory.error }));
+  });
+
   it('test raw 477', () => {
     const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(settingsFile, 'getCurrentChannelName').mockImplementation(() => '#current-channel');

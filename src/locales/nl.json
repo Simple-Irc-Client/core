@@ -224,6 +224,7 @@
     "kernel.728": "{{channel}} quiet: {{mask}} (ingesteld door {{setBy}})",
     "kernel.760": "* {{user}} {{key}}: {{value}}",
     "kernel.908": "Beschikbare SASL-mechanismen: {{mechanisms}}",
+    "kernel.927.already-in-channel": "Je zit al in dit kanaal",
     "kernel.chghost": "{{nick}} heeft de host gewijzigd in {{ident}}@{{hostname}}",
     "kernel.setname": "{{nick}} heeft de echte naam gewijzigd in: {{realname}}",
     "kernel.sasl.loggedIn": "Je bent nu ingelogd als {{account}}",

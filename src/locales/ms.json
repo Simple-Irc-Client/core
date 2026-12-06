@@ -224,6 +224,7 @@
     "kernel.728": "{{channel}} quiet: {{mask}} (ditetapkan oleh {{setBy}})",
     "kernel.760": "* {{user}} {{key}}: {{value}}",
     "kernel.908": "Mekanisme SASL yang tersedia: {{mechanisms}}",
+    "kernel.927.already-in-channel": "Anda sudah berada dalam saluran ini",
     "kernel.chghost": "{{nick}} menukar hos kepada {{ident}}@{{hostname}}",
     "kernel.setname": "{{nick}} menukar nama sebenar kepada: {{realname}}",
     "kernel.sasl.loggedIn": "Anda kini log masuk sebagai {{account}}",

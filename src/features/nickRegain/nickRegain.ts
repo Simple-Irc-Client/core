@@ -1,6 +1,7 @@
 // A taken nick is not fought over: the client waits for it to free up, and only the user may ask services to free it
 
 import { ircSendCommand, ircSendRawMessage } from '@/network/irc/network';
+import { serviceMessage } from '@/network/irc/services';
 import { subscribeNicks, unsubscribeNicks } from '@features/monitor/subscribe';
 import { isFriend } from '@features/friends/friends';
 import { getOpenDmNicks } from '@features/channels/store/channels';
@@ -90,7 +91,7 @@ export const reclaimWantedNick = (): void => {
   if (wanted === undefined || !isWaiting()) {
     return;
   }
-  ircSendCommand(`PRIVMSG NickServ :GHOST ${wanted}`, { window: getCurrentChannelName() });
+  ircSendCommand(serviceMessage('NickServ', `GHOST ${wanted}`), { window: getCurrentChannelName() });
   if (getMonitorLimit() === 0 && getWatchLimit() === 0) {
     setTimeout(() => {
       if (isWaiting()) {

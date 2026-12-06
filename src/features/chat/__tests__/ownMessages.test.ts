@@ -48,8 +48,11 @@ describe('showOwnCommandMessages', () => {
     expect(shown().map(({ target }) => target)).toEqual(['#here', '#test']);
   });
 
-  it('never shows what was sent to services', () => {
-    showOwnCommandMessages('PRIVMSG NickServ :IDENTIFY secret', '#test');
+  it.each([
+    'PRIVMSG NickServ :IDENTIFY secret',
+    'PRIVMSG NickServ@services.dal.net :IDENTIFY secret',
+  ])('never shows what was sent to services: %s', (line) => {
+    showOwnCommandMessages(line, '#test');
 
     expect(addMessage).not.toHaveBeenCalled();
     expect(channelsFile.setAddChannel).not.toHaveBeenCalled();

@@ -224,6 +224,7 @@
     "kernel.728": "{{channel}} quiet: {{mask}} (impostato da {{setBy}})",
     "kernel.760": "* {{user}} {{key}}: {{value}}",
     "kernel.908": "Meccanismi SASL disponibili: {{mechanisms}}",
+    "kernel.927.already-in-channel": "Sei già in questo canale",
     "kernel.chghost": "{{nick}} ha cambiato host in {{ident}}@{{hostname}}",
     "kernel.setname": "{{nick}} ha cambiato il nome reale in: {{realname}}",
     "kernel.sasl.loggedIn": "Ora hai effettuato l'accesso come {{account}}",

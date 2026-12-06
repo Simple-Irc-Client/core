@@ -5,6 +5,7 @@ import { formatHostPort } from './hostPort';
 import { resetCapabilityState, isCapabilityEnabled } from './capabilities';
 import { setSaslCredentials, resetSaslState, clearSaslCredentials, saveSaslCredentialsForReconnect, restoreSaslCredentials, clearSavedCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
 import { clearServiceRequests, noteServiceRequest } from './serviceRequests';
+import { serviceMessage } from './services';
 import { setCurrentConnectionInfo, resetSTSSessionState } from './sts';
 import { getSTSPolicy, hasValidSTSPolicy } from './store/stsStore';
 import { setAddMessageToAllChannels, clearAllTyping } from '@features/channels/store/channels';
@@ -361,7 +362,7 @@ export const ircSendPassword = (password: string): void => {
     setSaslCredentials(account, password);
   }
   markIdentifySent();
-  ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${password}`);
+  ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${password}`));
 };
 
 export const ircAuthenticate = (account: string, password: string): void => {
@@ -370,7 +371,7 @@ export const ircAuthenticate = (account: string, password: string): void => {
     if (import.meta.env.DEV) { console.warn('SASL enabled but authentication requested post-connect, falling back to NickServ'); }
   }
   markIdentifySent();
-  ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${account} ${password}`);
+  ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${account} ${password}`));
 };
 
 export const ircSendList = (): void => {

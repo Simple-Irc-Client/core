@@ -224,6 +224,7 @@
     "kernel.728": "{{channel}} quiet: {{mask}} ({{setBy}} tarafından)",
     "kernel.760": "* {{user}} {{key}}: {{value}}",
     "kernel.908": "Kullanılabilir SASL mekanizmaları: {{mechanisms}}",
+    "kernel.927.already-in-channel": "Zaten bu kanaldasın",
     "kernel.chghost": "{{nick}} host'unu {{ident}}@{{hostname}} olarak değiştirdi",
     "kernel.setname": "{{nick}} gerçek adını şu şekilde değiştirdi: {{realname}}",
     "kernel.sasl.loggedIn": "Artık {{account}} olarak giriş yaptın",
