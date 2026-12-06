@@ -13,7 +13,7 @@ import { getPingWindow } from '@features/ping/ping';
 
 describe('command tests', () => {
   beforeEach(() => {
-    useSettingsStore.setState({ channelTypes: ['#', '&'] });
+    useSettingsStore.setState({ channelTypes: ['#', '&'], networkName: undefined });
     useChannelsStore.setState({ openChannels: [], openChannelsShortList: [] });
   });
   it('test away command', () => {
@@ -153,6 +153,13 @@ describe('command tests', () => {
   it('test ns command', () => {
     expect(parseMessageToCommand('#channel', '/ns identify password')).toStrictEqual('PRIVMSG NickServ :identify password');
     expect(parseMessageToCommand('#channel', '/ns')).toStrictEqual('PRIVMSG NickServ :HELP');
+  });
+
+  it('sends services commands to the services server where the network refuses a bare service nick', () => {
+    useSettingsStore.setState({ networkName: 'DALnet' });
+
+    expect(parseMessageToCommand('#channel', '/ns identify password')).toStrictEqual('PRIVMSG NickServ@services.dal.net :identify password');
+    expect(parseMessageToCommand('#channel', '/cs')).toStrictEqual('PRIVMSG ChanServ@services.dal.net :HELP');
   });
 
   it('test cs command', () => {

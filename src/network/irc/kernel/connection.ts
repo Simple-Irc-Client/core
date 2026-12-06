@@ -11,6 +11,7 @@ import { clearLabels } from '@/network/irc/labels';
 import { announcePresence } from '@/network/irc/preAway';
 import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRegain';
 import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent } from '@/network/irc/sasl';
+import { serviceMessage } from '@/network/irc/services';
 import { clearPendingSTSUpgrade, getPendingSTSUpgrade, hasExhaustedSTSRetries, incrementSTSRetries, resetSTSRetries } from '@/network/irc/sts';
 import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels } from '@features/channels/store/channels';
 import { resetDmPresenceSubscription, subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
@@ -83,7 +84,7 @@ export const handleConnected = (): void => {
   if (nickServCredentials) {
     if (getServer()?.bouncer === undefined) {
       markIdentifySent();
-      ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${nickServCredentials.account} ${nickServCredentials.password}`);
+      ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${nickServCredentials.account} ${nickServCredentials.password}`));
     }
     clearSaslCredentials();
   }

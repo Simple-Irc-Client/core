@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Server } from '../servers';
 import { type UserMode } from '@shared/types';
-import { calculateMaxPermission, escapeTagValue, parseChannel, parseIrcRawMessage, parseNick, parseServer, parseUserModes, toUsername, unescapeTagValue } from '../helpers';
+import { calculateMaxPermission, escapeTagValue, isIrcService, parseChannel, parseIrcRawMessage, parseNick, parseServer, parseUserModes, toUsername, unescapeTagValue } from '../helpers';
 
 describe('helper tests', () => {
   const defaultUserModes = [
@@ -320,6 +320,16 @@ describe('helper tests', () => {
     it('falls back to a fixed username when no character is left', () => {
       expect(toUsername('|||')).toBe('user');
       expect(toUsername('Влад')).toBe('user');
+    });
+  });
+
+  describe('isIrcService', () => {
+    it.each(['NickServ', 'chanserv', 'NickServ@services.dal.net'])('is true for %s', (target) => {
+      expect(isIrcService(target)).toBe(true);
+    });
+
+    it.each(['alice', '#NickServ', 'alice@services.dal.net', ''])('is false for %j', (target) => {
+      expect(isIrcService(target)).toBe(false);
     });
   });
 });

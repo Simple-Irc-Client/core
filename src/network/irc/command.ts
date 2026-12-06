@@ -10,6 +10,7 @@ import { getE2eeEnabled } from '@features/settings/store/settings';
 import { addIgnore, getIgnoreMasks, removeIgnore, toIgnoreMask } from '@features/ignore/ignore';
 import { forgetWantedNick } from '@features/nickRegain/nickRegain';
 import { newPingToken, trackPing } from '@features/ping/ping';
+import { serviceMessage } from '@/network/irc/services';
 
 export const generalCommands = [
   '/amsg', '/all', '/away', '/help', '/join', '/logout', '/quit', '/raw', '/quote', '/msg',
@@ -345,10 +346,7 @@ const allCommand = (line: string[]): string | undefined => {
 
 const servicesCommand = (service: string, line: string[]): string => {
   const command = line.join(' ');
-  if (command.length === 0) {
-    return `PRIVMSG ${service} :HELP`;
-  }
-  return `PRIVMSG ${service} :${command}`;
+  return serviceMessage(service, command.length === 0 ? 'HELP' : command);
 };
 
 const noticeCommand = (line: string[]): string | undefined => {

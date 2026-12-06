@@ -15,7 +15,7 @@ describe('nick regain', () => {
   let unsubscribe: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    state({ nick: 'piotr_', wantedNick: 'piotr', isConnected: true, currentChannelName: '#home', monitorLimit: 100, watchLimit: 0 });
+    state({ nick: 'piotr_', wantedNick: 'piotr', isConnected: true, currentChannelName: '#home', monitorLimit: 100, watchLimit: 0, networkName: undefined });
     send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
     command = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => true);
     subscribe = vi.spyOn(subscribeFile, 'subscribeNicks').mockImplementation(() => {});
@@ -164,6 +164,14 @@ describe('nick regain', () => {
 
       expect(command).toHaveBeenCalledWith('PRIVMSG NickServ :GHOST piotr', { window: '#home' });
       expect(send).not.toHaveBeenCalled();
+    });
+
+    it('should ask NickServ at its services server where the network refuses a bare NickServ', () => {
+      state({ networkName: 'DALnet' });
+
+      reclaimWantedNick();
+
+      expect(command).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :GHOST piotr', { window: '#home' });
     });
 
     it('should try the nick a moment after asking where nothing reports it free', () => {

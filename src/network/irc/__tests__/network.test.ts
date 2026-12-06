@@ -89,8 +89,10 @@ const mockGetEncryptedPassword = vi.fn();
 const mockGetPasswordNick = vi.fn();
 const mockGetLineLenLimit = vi.fn();
 const mockGetIsWizardCompleted = vi.fn();
+const mockGetNetworkName = vi.fn();
 vi.mock('@features/settings/store/settings', () => ({
   getServer: () => mockGetServer(),
+  getNetworkName: () => mockGetNetworkName(),
   getCurrentNick: () => mockGetCurrentNick(),
   getIsWizardCompleted: () => mockGetIsWizardCompleted(),
   setNick: (val: string) => mockSetNick(val),
@@ -143,6 +145,7 @@ describe('network', () => {
     mockSetDirectEventCallback.mockClear();
     mockSetDirectEncryption.mockClear();
     mockGetServer.mockClear();
+    mockGetNetworkName.mockReset();
     mockGetCurrentNick.mockClear();
     mockSetIsConnected.mockClear();
     mockSetIsConnecting.mockClear();
@@ -335,6 +338,14 @@ describe('network', () => {
       expect(mockMarkIdentifySent).toHaveBeenCalled();
     });
 
+    it('should send IDENTIFY to NickServ at its services server on DALnet', () => {
+      mockGetNetworkName.mockReturnValue('DALnet');
+
+      network.ircSendPassword('myPassword');
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :IDENTIFY myPassword');
+    });
+
     it('should store credentials for reconnect using current nick', () => {
       mockGetCurrentNick.mockReturnValue('myNick');
 
@@ -357,6 +368,14 @@ describe('network', () => {
       network.ircAuthenticate('myAccount', 'myPassword');
 
       expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ :IDENTIFY myAccount myPassword');
+    });
+
+    it('should send IDENTIFY with account to NickServ at its services server on DALnet', () => {
+      mockGetNetworkName.mockReturnValue('DALnet');
+
+      network.ircAuthenticate('myAccount', 'myPassword');
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :IDENTIFY myAccount myPassword');
     });
 
     it('should store credentials for reconnect', () => {

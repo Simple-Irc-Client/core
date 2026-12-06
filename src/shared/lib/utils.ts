@@ -217,12 +217,12 @@ export function isPrivateHost(host: string): boolean {
 }
 
 // Lines whose credentials are redacted from debug logs
-const SENSITIVE_IRC_PATTERNS = /^(AUTHENTICATE |PASS |:.* PRIVMSG\s+NickServ\s+:IDENTIFY )/i;
+const SENSITIVE_IRC_PATTERNS = /^(AUTHENTICATE |PASS |:.* PRIVMSG\s+NickServ(?:@\S+)?\s+:IDENTIFY )/i;
 export function redactSensitiveIrc(line: string): string {
   if (SENSITIVE_IRC_PATTERNS.test(line)) {
     const spaceIdx = line.indexOf(' ');
     if (spaceIdx === -1) { return line; }
-    const identifyMatch = line.match(/^(:.* PRIVMSG\s+NickServ\s+:IDENTIFY)\s/i);
+    const identifyMatch = line.match(/^(:.* PRIVMSG\s+NickServ(?:@\S+)?\s+:IDENTIFY)\s/i);
     if (identifyMatch) { return `${identifyMatch[1]} ***`; }
     return `${line.substring(0, spaceIdx)} ***`;
   }

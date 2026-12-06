@@ -103,8 +103,11 @@ export const toUsername = (nick: string): string => nick.replace(USERNAME_UNSAFE
 
 const IRC_SERVICES = new Set(['nickserv', 'chanserv', 'memoserv', 'hostserv', 'botserv', 'operserv', 'global', 'saslserv']);
 
+/** The service's nick in a target that may name its server too: NickServ@services.dal.net is NickServ */
+export const toServiceNick = (target: string): string => target.split('@', 1)[0] ?? target;
+
 /** Messages to services may carry passwords, so the client never shows its own copies of them. */
-export const isIrcService = (nick: string): boolean => IRC_SERVICES.has(nick.toLowerCase());
+export const isIrcService = (target: string): boolean => IRC_SERVICES.has(toServiceNick(target).toLowerCase());
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/g;

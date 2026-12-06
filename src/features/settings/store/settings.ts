@@ -747,6 +747,11 @@ export const setNetworkName = (name: string | undefined): void => {
   useSettingsStore.getState().setNetworkName(name);
 };
 
+/** The network's own name (NETWORK from 005), else the name of the server entry it was reached through */
+export const getNetworkName = (): string | undefined => {
+  return useSettingsStore.getState().networkName ?? getServer()?.network;
+};
+
 export const setLagMs = (lagMs: number | undefined): void => {
   useSettingsStore.getState().setLagMs(lagMs);
 };
