@@ -174,6 +174,14 @@ describe('nick regain', () => {
       expect(command).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :GHOST piotr', { window: '#home' });
     });
 
+    it('should ask with the command the network\'s services know', () => {
+      state({ networkName: 'pirc.pl' });
+
+      reclaimWantedNick();
+
+      expect(command).toHaveBeenCalledWith('PRIVMSG NickServ :RECOVER piotr', { window: '#home' });
+    });
+
     it('should try the nick a moment after asking where nothing reports it free', () => {
       vi.useFakeTimers();
       state({ monitorLimit: 0, watchLimit: 0 });
