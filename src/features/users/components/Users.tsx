@@ -77,7 +77,7 @@ const UserRow = memo(({ user, currentChannelName, userModes, hideAvatar, fontSiz
         <Avatar
           src={user.avatar}
           alt={user.displayName || user.nick}
-          fallbackLetter={(user.displayName || user.nick).substring(0, 1).toUpperCase()}
+          fallback={(user.displayName || user.nick).substring(0, 1).toUpperCase()}
           className="h-10 w-10"
         />
       )}

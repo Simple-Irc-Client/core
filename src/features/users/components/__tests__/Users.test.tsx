@@ -162,12 +162,7 @@ describe('Users', () => {
 
       render(<Users />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenUser'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();

@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Donkere modus",
     "currentUser.lightMode": "Lichte modus",
     "main.toolbar.userMenu": "Gebruikersmenu",
+    "main.toolbar.userMenuAs": "Gebruikersmenu: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} ongelezen bericht tijdens afwezigheid",
     "main.toolbar.awayMessageCount_other": "{{count}} ongelezen berichten tijdens afwezigheid",
     "main.channels.leave": "{{channel}} verlaten",

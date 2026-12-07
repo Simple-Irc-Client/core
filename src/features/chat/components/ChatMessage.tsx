@@ -131,7 +131,7 @@ const ChatMessage = ({ message, grouped, isDebug, fontSizeClass, canReact, onAdd
           <Avatar
             src={avatar}
             alt={displayNick}
-            fallbackLetter={displayNick.substring(0, 1)}
+            fallback={displayNick.substring(0, 1)}
             className="sic-msg-avatar h-10 w-10 cursor-pointer"
             onContextMenu={handleNickContextMenu}
           />
