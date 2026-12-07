@@ -26,7 +26,8 @@ test.afterEach(() => {
 /** Picks a language in the open settings, and waits until the Select is closed */
 const chooseLanguage = async (code: 'en' | 'de' | 'pl' | 'auto'): Promise<void> => {
   await page.getByTestId('language-select').click();
-  await page.getByTestId(`language-${code}`).click();
+  // Chosen by keyboard: scrolling a far option into view mounts the list's scroll-up button, which pushes the options down under a click
+  await page.getByTestId(`language-${code}`).press('Enter');
   // Radix Select hands focus back to its trigger once its closing animation ends; an Escape before that closes the Select, not the dialog
   await expect(page.getByTestId('language-select')).toBeFocused();
 };

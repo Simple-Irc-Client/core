@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Koyu mod",
     "currentUser.lightMode": "Açık mod",
     "main.toolbar.userMenu": "Kullanıcı menüsü",
+    "main.toolbar.userMenuAs": "Kullanıcı menüsü: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} okunmamış uzaktayken gelen mesaj",
     "main.toolbar.awayMessageCount_other": "{{count}} okunmamış uzaktayken gelen mesaj",
     "main.channels.leave": "{{channel}} kanalından ayrıl",

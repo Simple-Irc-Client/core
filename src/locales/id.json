@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Mode gelap",
     "currentUser.lightMode": "Mode terang",
     "main.toolbar.userMenu": "Menu pengguna",
+    "main.toolbar.userMenuAs": "Menu pengguna: {{nick}}",
     "main.toolbar.awayMessageCount_other": "{{count}} pesan saat pergi belum dibaca",
     "main.channels.leave": "Keluar dari {{channel}}",
     "main.channels.closeDrawer": "Tutup channel",

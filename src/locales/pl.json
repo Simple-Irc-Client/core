@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Tryb ciemny",
     "currentUser.lightMode": "Tryb jasny",
     "main.toolbar.userMenu": "Menu użytkownika",
+    "main.toolbar.userMenuAs": "Menu użytkownika: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} nieprzeczytana wiadomość",
     "main.toolbar.awayMessageCount_few": "{{count}} nieprzeczytane wiadomości",
     "main.toolbar.awayMessageCount_many": "{{count}} nieprzeczytanych wiadomości",

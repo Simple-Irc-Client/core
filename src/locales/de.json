@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Dunkler Modus",
     "currentUser.lightMode": "Heller Modus",
     "main.toolbar.userMenu": "Benutzermenü",
+    "main.toolbar.userMenuAs": "Benutzermenü: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} ungelesene Abwesenheitsnachricht",
     "main.toolbar.awayMessageCount_other": "{{count}} ungelesene Abwesenheitsnachrichten",
     "main.channels.leave": "{{channel}} verlassen",

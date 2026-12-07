@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Modalità scura",
     "currentUser.lightMode": "Modalità chiara",
     "main.toolbar.userMenu": "Menu utente",
+    "main.toolbar.userMenuAs": "Menu utente: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} messaggio non letto durante l'assenza",
     "main.toolbar.awayMessageCount_many": "{{count}} di messaggi non letti durante l'assenza",
     "main.toolbar.awayMessageCount_other": "{{count}} messaggi non letti durante l'assenza",

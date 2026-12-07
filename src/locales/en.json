@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Dark Mode",
     "currentUser.lightMode": "Light Mode",
     "main.toolbar.userMenu": "User menu",
+    "main.toolbar.userMenuAs": "User menu: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} unread away message",
     "main.toolbar.awayMessageCount_other": "{{count}} unread away messages",
     "main.channels.leave": "Leave {{channel}}",

@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Тъмен режим",
     "currentUser.lightMode": "Светъл режим",
     "main.toolbar.userMenu": "Потребителско меню",
+    "main.toolbar.userMenuAs": "Потребителско меню: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} непрочетено съобщение при отсъствие",
     "main.toolbar.awayMessageCount_other": "{{count}} непрочетени съобщения при отсъствие",
     "main.channels.leave": "Излез от {{channel}}",

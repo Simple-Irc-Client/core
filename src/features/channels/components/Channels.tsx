@@ -244,7 +244,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                                   <Avatar
                                     src={channel.avatar}
                                     alt={channel.name}
-                                    fallbackLetter={channel.name.substring(1, 2).toUpperCase()}
+                                    fallback={channel.name.substring(1, 2).toUpperCase()}
                                     className="h-4 w-4"
                                   />
                                 ) : (

@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Tamsus režimas",
     "currentUser.lightMode": "Šviesus režimas",
     "main.toolbar.userMenu": "Naudotojo meniu",
+    "main.toolbar.userMenuAs": "Naudotojo meniu: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} neperskaityta žinutė nebuvimo metu",
     "main.toolbar.awayMessageCount_few": "{{count}} neperskaitytos žinutės nebuvimo metu",
     "main.toolbar.awayMessageCount_many": "{{count}} neperskaitytos žinutės nebuvimo metu",

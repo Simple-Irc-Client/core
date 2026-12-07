@@ -521,6 +521,7 @@
     "currentUser.darkMode": "Mod întunecat",
     "currentUser.lightMode": "Mod luminos",
     "main.toolbar.userMenu": "Meniul utilizatorului",
+    "main.toolbar.userMenuAs": "Meniul utilizatorului: {{nick}}",
     "main.toolbar.awayMessageCount_one": "{{count}} mesaj necitit din timpul absenței",
     "main.toolbar.awayMessageCount_few": "{{count}} mesaje necitite din timpul absenței",
     "main.toolbar.awayMessageCount_other": "{{count}} de mesaje necitite din timpul absenței",

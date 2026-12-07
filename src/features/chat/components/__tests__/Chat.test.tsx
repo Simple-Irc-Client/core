@@ -369,10 +369,9 @@ describe('Chat tests', () => {
       });
 
       render(<Main />);
+      fireEvent.load(screen.getByAltText('ImageUser'));
 
-      const img = screen.getByRole('img');
-      expect(img).toHaveAttribute('src', 'https://example.com/avatar.png');
-      expect(img).toHaveAttribute('alt', 'ImageUser');
+      expect(screen.getByRole('img')).toHaveAttribute('src', 'https://example.com/avatar.png');
     });
 
     it('should display fallback letter when avatar fails to load', () => {
@@ -388,12 +387,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenAvatar'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();
@@ -647,9 +641,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/bot.png');
-        expect(avatar).toHaveAttribute('alt', 'Pomocnik');
+        expect(screen.getByAltText('Pomocnik')).toHaveAttribute('src', 'https://example.com/bot.png');
       });
 
       it('should show avatar fallback letter for notice messages without avatar', () => {
@@ -751,9 +743,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/avatar.png');
-        expect(avatar).toHaveAttribute('alt', 'ActionUser');
+        expect(screen.getByAltText('ActionUser')).toHaveAttribute('src', 'https://example.com/avatar.png');
       });
 
       it('should show nick for /me messages', () => {
@@ -925,7 +915,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatarContainer = screen.getByRole('img').parentElement;
+        const avatarContainer = screen.getByAltText('ActionUser').parentElement;
         expect(avatarContainer).not.toBeNull();
         if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
@@ -1070,7 +1060,7 @@ describe('Chat tests', () => {
 
       // The superset DOM keeps the avatar/header in grouped messages so custom
       // themes can opt out of grouping purely via CSS
-      expect(screen.getAllByRole('img')).toHaveLength(2);
+      expect(screen.getAllByAltText('User1')).toHaveLength(2);
     });
   });
 
@@ -1143,7 +1133,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      const avatarContainer = screen.getByRole('img').parentElement;
+      const avatarContainer = screen.getByAltText('AvatarUser').parentElement;
       expect(avatarContainer).not.toBeNull();
       if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
