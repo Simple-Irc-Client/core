@@ -6,12 +6,27 @@ const SERVICES_HOSTS = new Map([
   ['dalnet', 'services.dal.net'],
 ]);
 
+// Networks whose NickServ replaced GHOST, keyed by lowercased network name
+// :NickServ!NickServ@serwisy.pirc.pl NOTICE mynick :Nieznana komenda GHOST someoneelse. Napisz "/msg NickServ HELP" aby uzyskać pomoc.
+const NICK_RECLAIM_COMMANDS = new Map([
+  ['pirc.pl', 'RECOVER'],
+]);
+
+const DEFAULT_NICK_RECLAIM_COMMAND = 'GHOST';
+
+const networkQuirk = (quirks: Map<string, string>): string | undefined => {
+  const network = getNetworkName();
+  return network === undefined ? undefined : quirks.get(network.toLowerCase());
+};
+
 /** The target a message for `service` (NickServ, ChanServ…) is addressed to on this network */
 export const serviceTarget = (service: string): string => {
-  const network = getNetworkName();
-  const host = network === undefined ? undefined : SERVICES_HOSTS.get(network.toLowerCase());
+  const host = networkQuirk(SERVICES_HOSTS);
   return host === undefined ? service : `${service}@${host}`;
 };
+
+/** The NickServ command that frees the user's nick from another session on this network */
+export const nickReclaimCommand = (): string => networkQuirk(NICK_RECLAIM_COMMANDS) ?? DEFAULT_NICK_RECLAIM_COMMAND;
 
 /** The PRIVMSG line that sends `text` to `service` */
 export const serviceMessage = (service: string, text: string): string => `PRIVMSG ${serviceTarget(service)} :${text}`;

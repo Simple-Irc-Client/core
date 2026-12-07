@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useSettingsStore } from '@features/settings/store/settings';
 import { type Server } from '../servers';
-import { serviceMessage, serviceTarget } from '../services';
+import { nickReclaimCommand, serviceMessage, serviceTarget } from '../services';
 
 const serverEntry = (network: string): Server => ({ network, default: 0, encoding: 'utf8', servers: [] });
 
@@ -38,5 +38,23 @@ describe('services', () => {
     useSettingsStore.setState({ networkName: 'MyNet', server: serverEntry('DALnet') });
 
     expect(serviceTarget('NickServ')).toBe('NickServ');
+  });
+
+  it('frees a nick with GHOST', () => {
+    useSettingsStore.setState({ networkName: 'Libera.Chat' });
+
+    expect(nickReclaimCommand()).toBe('GHOST');
+  });
+
+  it('frees a nick with RECOVER where the services replaced GHOST', () => {
+    useSettingsStore.setState({ networkName: 'pirc.pl' });
+
+    expect(nickReclaimCommand()).toBe('RECOVER');
+  });
+
+  it('frees a nick with RECOVER on the network known by its server entry', () => {
+    useSettingsStore.setState({ server: serverEntry('PIRC.PL') });
+
+    expect(nickReclaimCommand()).toBe('RECOVER');
   });
 });
