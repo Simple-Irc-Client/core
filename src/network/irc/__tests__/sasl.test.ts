@@ -34,6 +34,11 @@ import {
   clearSavedCredentials,
   isIdentifySent,
   markIdentifySent,
+  beginSaslExchange,
+  canFallBackToPlain,
+  chooseSaslMechanism,
+  collectSaslChunk,
+  fallBackToPlain,
 } from '../sasl';
 
 describe('sasl', () => {
@@ -68,6 +73,13 @@ describe('sasl', () => {
       const encoded = encodeSaslPlain('authcid', 'password', 'authzid');
       const decoded = atob(encoded);
       expect(decoded).toBe('authzid\0authcid\0password');
+    });
+
+    it.each(['zażółć gęślą jaźń', 'ó', '🔑'])('should send the password %s as UTF-8', (password) => {
+      const encoded = encodeSaslPlain('user', password);
+
+      const bytes = Uint8Array.from(atob(encoded), (character) => character.codePointAt(0) ?? 0);
+      expect(new TextDecoder().decode(bytes)).toBe(`\0user\0${password}`);
     });
 
     it('should handle empty authzid by default', () => {
@@ -232,36 +244,95 @@ describe('sasl', () => {
   });
 
   describe('handleSaslChallenge', () => {
-    it('should return credentials for PLAIN mechanism with + challenge', () => {
+    it('should return credentials for PLAIN mechanism with + challenge', async () => {
       setSaslCredentials('testuser', 'testpass');
 
-      const response = handleSaslChallenge('+', 'PLAIN');
+      const answer = await handleSaslChallenge('+', 'PLAIN');
 
-      expect(response).not.toBeNull();
-      expect(response).toHaveLength(1);
-      // Verify the response is base64 encoded credentials
-      const decoded = atob(response?.[0] ?? '');
-      expect(decoded).toBe('\0testuser\0testpass');
+      expect(answer).toEqual({ kind: 'respond', lines: [btoa('\0testuser\0testpass')] });
     });
 
-    it('should return null when no credentials stored', () => {
-      const response = handleSaslChallenge('+', 'PLAIN');
-      expect(response).toBeNull();
+    it('should abort when no credentials stored', async () => {
+      await expect(handleSaslChallenge('+', 'PLAIN')).resolves.toEqual({ kind: 'abort', reason: 'noCredentials' });
     });
 
-    it('should return null for unknown mechanism', () => {
+    it('should abort for a mechanism it does not speak', async () => {
       setSaslCredentials('user', 'pass');
 
-      // Cast to test unknown mechanism
-      const response = handleSaslChallenge('+', 'UNKNOWN' as 'PLAIN');
-      expect(response).toBeNull();
+      await expect(handleSaslChallenge('+', 'EXTERNAL')).resolves.toEqual({ kind: 'abort', reason: 'unexpected' });
     });
 
-    it('should return null for non-+ challenge in PLAIN', () => {
+    it('should abort for non-+ challenge in PLAIN', async () => {
       setSaslCredentials('user', 'pass');
 
-      const response = handleSaslChallenge('some-challenge', 'PLAIN');
-      expect(response).toBeNull();
+      await expect(handleSaslChallenge('some-challenge', 'PLAIN')).resolves.toEqual({ kind: 'abort', reason: 'unexpected' });
+    });
+
+    it('should start SCRAM with the client-first message', async () => {
+      setSaslCredentials('user', 'pencil');
+
+      const answer = await handleSaslChallenge('+', 'SCRAM-SHA-256');
+
+      expect(answer.kind).toBe('respond');
+      expect(answer.kind === 'respond' && atob(answer.lines[0] ?? '')).toMatch(/^n,,n=user,r=\S+$/);
+    });
+
+    it('should abort SCRAM when a server-first message comes before the client-first', async () => {
+      setSaslCredentials('user', 'pencil');
+
+      await expect(handleSaslChallenge(btoa('r=abc,s=c2FsdA==,i=4096'), 'SCRAM-SHA-256')).resolves.toEqual({ kind: 'abort', reason: 'unexpected' });
+    });
+  });
+
+  describe('choosing the mechanism', () => {
+    it('should choose SCRAM-SHA-256 when listed', () => {
+      expect(chooseSaslMechanism('PLAIN,EXTERNAL,SCRAM-SHA-256')).toBe('SCRAM-SHA-256');
+    });
+
+    it('should choose PLAIN when SCRAM is not listed', () => {
+      expect(chooseSaslMechanism('PLAIN,EXTERNAL')).toBe('PLAIN');
+    });
+
+    it.each([undefined, ''])('should choose PLAIN when the server lists none (%s)', (advertised) => {
+      expect(chooseSaslMechanism(advertised)).toBe('PLAIN');
+    });
+
+    it('should fall back to PLAIN only once per connection, and start with SCRAM again on the next one', () => {
+      expect(beginSaslExchange('PLAIN,SCRAM-SHA-256')).toBe('SCRAM-SHA-256');
+      expect(canFallBackToPlain()).toBe(true);
+
+      expect(fallBackToPlain()).toBe('PLAIN');
+      expect(canFallBackToPlain()).toBe(false);
+      expect(beginSaslExchange('PLAIN,SCRAM-SHA-256')).toBe('PLAIN');
+
+      resetSaslState();
+      expect(beginSaslExchange('PLAIN,SCRAM-SHA-256')).toBe('SCRAM-SHA-256');
+    });
+
+    it('should not fall back from PLAIN', () => {
+      beginSaslExchange('PLAIN');
+
+      expect(canFallBackToPlain()).toBe(false);
+    });
+  });
+
+  describe('collectSaslChunk', () => {
+    it('should join a payload split into 400-byte chunks', () => {
+      const first = 'a'.repeat(400);
+
+      expect(collectSaslChunk(first)).toBeUndefined();
+      expect(collectSaslChunk('bc')).toBe(`${first}bc`);
+    });
+
+    it('should end a payload of exactly 400 bytes on +', () => {
+      const whole = 'a'.repeat(400);
+
+      expect(collectSaslChunk(whole)).toBeUndefined();
+      expect(collectSaslChunk('+')).toBe(whole);
+    });
+
+    it('should pass a lone + through', () => {
+      expect(collectSaslChunk('+')).toBe('+');
     });
   });
 
