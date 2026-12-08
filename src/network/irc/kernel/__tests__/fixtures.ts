@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import * as networkFile from '@/network/irc/network';
+import * as attentionFile from '@/runtime/attention';
 
 export const defaultUserModes = [
   { symbol: '!', flag: 'y' }, // LibraIRC
@@ -16,6 +17,8 @@ export const setupKernelTest = (): void => {
     // handleConnected (on 001) starts a real 30s keepalive interval; stub it by
     // default so tests don't leak timers. Tests that assert on it re-spy.
     vi.spyOn(networkFile, 'startKeepalive').mockImplementation(() => {});
+    // Kernel tests run without a page: the user is looking at the app unless a test says otherwise
+    vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(true);
   });
 
   afterEach(() => {

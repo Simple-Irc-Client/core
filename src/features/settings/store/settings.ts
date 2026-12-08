@@ -5,7 +5,7 @@ import { BUILTIN_THEMES, DEFAULT_THEME_ID, isBuiltinTheme, type BuiltinThemeId }
 import { type CustomTheme } from '@features/themes/themeSelectors';
 import { devtools, persist } from 'zustand/middleware';
 import { ChannelCategory, type ChannelMode, type UserMode } from '@shared/types';
-import { forgetChannelsToAutoJoin, getMessages, getTopic, getTyping, setClearUnreadMessages, setChannelsClearAll } from '@features/channels/store/channels';
+import { forgetChannelsToAutoJoin, getMessages, getTopic, getTyping, setChannelsClearAll } from '@features/channels/store/channels';
 import { useCurrentStore, setCurrentClearAll } from '@features/chat/store/current';
 import { flushCurrentUsers, setUsersClearAll } from '@features/users/store/users';
 import { defaultChannelTypes } from '@/config/config';
@@ -16,7 +16,7 @@ import { clearAllReplies } from '@features/replies/store/replyTo';
 import { type NotificationSound } from '@features/sounds/sounds';
 import { type MembershipEventsDisplay } from '@features/chat/membershipEvents';
 import { ircDisconnect } from '@/network/irc/network';
-import { markRead } from '@/network/irc/readMarkers';
+import { readWindow } from '@features/chat/newMessages';
 import { DEFAULT_CASE_MAPPING, namesEqual, type CaseMapping } from '@shared/lib/caseMapping';
 
 export type WizardStep = 'nick' | 'server' | 'bouncer' | 'loading' | 'networks' | 'password' | 'channels';
@@ -546,8 +546,7 @@ export const useSettingsStore = create<SettingsStore>()(
 export const setCurrentChannelName = (channelName: string, category: ChannelCategory): void => {
   useSettingsStore.getState().setCurrentChannelName(channelName, category);
 
-  setClearUnreadMessages(channelName);
-  markRead(channelName);
+  readWindow(channelName);
 
   useCurrentStore.getState().setUpdateTopic(getTopic(channelName));
   useCurrentStore.getState().setUpdateMessages(getMessages(channelName));

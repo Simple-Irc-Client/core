@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Nu ești conectat la server",
     "main.chat.notConnectedDescription": "Deschide meniul profilului și apasă Conectează pentru a începe.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Mesaje noi",
     "main.chat.addReaction": "Adaugă reacție",
     "main.chat.reaction": "{{emoji}} de la {{nicks}}",
     "main.chat.reply": "Răspunde",

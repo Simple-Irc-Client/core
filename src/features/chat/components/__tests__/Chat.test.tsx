@@ -96,6 +96,7 @@ describe('Chat tests', () => {
     density?: settingsStore.Density;
     timeFormat?: settingsStore.TimeFormat;
     showSeconds?: boolean;
+    newMessagesFrom?: string;
   } = {}) => {
     const {
       currentChannelName = '#test',
@@ -120,7 +121,7 @@ describe('Chat tests', () => {
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (selector: any) => selector({ messages })
+      (selector: any) => selector({ messages, newMessagesFrom: overrides.newMessagesFrom })
     );
   };
 
@@ -2483,6 +2484,70 @@ describe('Chat tests', () => {
       expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
       expect(container.querySelector('[data-shown]')).not.toBeInTheDocument();
       expect(useGoToMessageStore.getState().sought).toBeUndefined();
+    });
+  });
+
+  describe('New messages line', () => {
+    const unreadChat = [
+      createMessage({ id: 'seen', message: 'Already read', nick: createUserNick({ nick: 'User1' }) }),
+      createMessage({ id: 'unseen', message: 'Not read yet', nick: createUserNick({ nick: 'User1' }), time: '2024-01-01T12:01:00Z' }),
+    ];
+    const getLine = (container: HTMLElement) => container.querySelector<HTMLElement>('.sic-new-messages-line');
+    const placeLine = (container: HTMLElement, lineTop: number): void => {
+      vi.spyOn(getLog(container), 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { top: this.classList.contains('sic-new-messages-line') ? lineTop : 0 } as DOMRect;
+      });
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should show the line right above the first message not read yet, with its header', () => {
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+
+      const { container } = render(<Main />);
+
+      const row = container.querySelector('[data-message-id="unseen"]');
+      expect(getLine(container)?.parentElement).toBe(row);
+      expect(getLine(container)?.textContent).toBe(i18next.t('main.chat.newMessages'));
+      expect(row?.querySelector('.sic-msg')?.getAttribute('data-grouped')).not.toBe('true');
+    });
+
+    it('should show no line when every message was read', () => {
+      setupMocks({ messages: unreadChat });
+
+      const { container } = render(<Main />);
+
+      expect(getLine(container)).toBeNull();
+    });
+
+    it('should open at the line when the new messages fill more than the screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, -500);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+      expect(scrollIntoView.mock.contexts[0]).toBe(getLine(container));
+    });
+
+    it('should stay at the newest messages when the line is on screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, 100);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).not.toHaveBeenCalled();
     });
   });
 

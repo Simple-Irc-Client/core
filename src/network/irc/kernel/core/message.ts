@@ -4,6 +4,7 @@ import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context'
 import { addMessage } from '@/network/irc/kernel/replies';
 import { addAwayMessage } from '@features/channels/store/awayMessages';
 import { setIncreaseUnreadMessages, setTyping } from '@features/channels/store/channels';
+import { isWatching } from '@features/chat/watching';
 import { REPLY_TAG } from '@features/replies/replies';
 import { isIgnoredSender } from '@features/ignore/ignore';
 import { getCurrentChannelName, getCurrentNick, getCurrentUserFlags, getUserModes, isSameName } from '@features/settings/store/settings';
@@ -53,7 +54,7 @@ export const onPrivMsg = (ctx: IrcContext): void => {
   const { window, isOwn, isEcho } = conversation;
   const isLiveFromOthers = !ctx.isHistory && !isOwn;
 
-  if (window !== currentChannelName && isLiveFromOthers) {
+  if (isLiveFromOthers && !isWatching(window)) {
     setIncreaseUnreadMessages(window);
   }
 
@@ -79,10 +80,10 @@ export const onPrivMsg = (ctx: IrcContext): void => {
     echoed: isEcho,
     highlight,
   });
-  trackReadPosition(ctx, window, currentChannelName);
+  trackReadPosition(ctx, window);
 
   if (highlight && !ctx.isHistory) {
-    announceHighlight(conversation, nick, message, currentChannelName);
+    announceHighlight(conversation, nick, message);
   }
 
   if (isLiveFromOthers) {

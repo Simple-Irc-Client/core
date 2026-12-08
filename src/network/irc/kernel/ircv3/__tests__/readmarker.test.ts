@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
 import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
+import * as attentionFile from '@/runtime/attention';
 import { clearReadMarkers, getReadMarker, noteShownMessage } from '@/network/irc/readMarkers';
 import * as channelsFile from '@features/channels/store/channels';
 import * as settingsFile from '@features/settings/store/settings';
@@ -91,6 +92,17 @@ describe('kernel ircv3/readmarker', () => {
 
     expect(mocks.setUnreadMessages).not.toHaveBeenCalled();
     expect(mocks.ircSendRawMessage).toHaveBeenCalledExactlyOnceWith('MARKREAD #current timestamp=2026-10-22T10:00:05.000Z');
+  });
+
+  it('counts the open window as unread from the marker while the app is in the background', () => {
+    const mocks = mockEnvironment([message('after', '2026-10-22T10:00:02.000Z', { target: '#current' })]);
+    vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(false);
+    noteShownMessage('#current', '2026-10-22T10:00:02.000Z');
+
+    handle(':ergo.test MARKREAD #current timestamp=2026-10-22T10:00:01.000Z');
+
+    expect(mocks.setUnreadMessages).toHaveBeenCalledExactlyOnceWith('#current', 1, false);
+    expect(mocks.ircSendRawMessage).not.toHaveBeenCalled();
   });
 
   it('accepts the timestamp as a trailing parameter', () => {

@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Sunucuya bağlı değil",
     "main.chat.notConnectedDescription": "Başlamak için profil menünü aç ve Bağlan'a dokun.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Yeni mesajlar",
     "main.chat.addReaction": "Tepki ekle",
     "main.chat.reaction": "{{nicks}} kişisinden {{emoji}}",
     "main.chat.reply": "Yanıtla",

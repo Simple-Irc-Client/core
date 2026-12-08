@@ -1,5 +1,6 @@
 // Synthesized with Web Audio, so no audio files ship with the app
-import { getCurrentChannelName, getDirectSound, getMentionSound, getSoundVolume, isSameName } from '@features/settings/store/settings';
+import { getDirectSound, getMentionSound, getSoundVolume } from '@features/settings/store/settings';
+import { isWatching } from '@features/chat/watching';
 
 export const NOTIFICATION_SOUNDS = ['chime', 'ping', 'trill'] as const;
 
@@ -115,12 +116,6 @@ export const initSounds = (): void => {
     window.addEventListener(gesture, start, { capture: true, passive: true });
   }
 };
-
-const isWatching = (window: string): boolean =>
-  isSameName(window, getCurrentChannelName()) &&
-  typeof document !== 'undefined' &&
-  document.visibilityState === 'visible' &&
-  document.hasFocus();
 
 /** For a live DM or mention, unless that conversation is open in front of the user */
 export const playHighlightSound = (window: string, isDirect: boolean): void => {

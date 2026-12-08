@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Tidak terhubung ke server",
     "main.chat.notConnectedDescription": "Buka menu profil dan ketuk Hubungkan untuk memulai.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Pesan baru",
     "main.chat.addReaction": "Tambah reaksi",
     "main.chat.reaction": "{{emoji}} dari {{nicks}}",
     "main.chat.reply": "Balas",

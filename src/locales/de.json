@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Nicht mit dem Server verbunden",
     "main.chat.notConnectedDescription": "Öffne dein Profilmenü und tippe auf Verbinden, um loszulegen.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Neue Nachrichten",
     "main.chat.addReaction": "Reaktion hinzufügen",
     "main.chat.reaction": "{{emoji}} von {{nicks}}",
     "main.chat.reply": "Antworten",

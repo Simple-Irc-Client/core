@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Users from '../Users';
 import * as settingsStore from '@features/settings/store/settings';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
 import * as DrawersContext from '@/providers/DrawersContext';
 import { ChannelCategory } from '@shared/types';
@@ -68,17 +69,7 @@ describe('Users', () => {
     );
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({
-        users,
-        topic: '',
-        messages: [],
-        typing: [],
-        setUpdateTopic: vi.fn(),
-        setUpdateMessages: vi.fn(),
-        setUpdateUsers: vi.fn(),
-        setUpdateTyping: vi.fn(),
-        setClearAll: vi.fn(),
-      })
+      selector(currentStoreState({ users }))
     );
 
     vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue({

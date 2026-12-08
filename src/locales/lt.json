@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Neprisijungta prie serverio",
     "main.chat.notConnectedDescription": "Atidaryk profilio meniu ir spausk Prisijungti, kad pradėtum.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Nauji pranešimai",
     "main.chat.addReaction": "Pridėti reakciją",
     "main.chat.reaction": "{{emoji}} nuo {{nicks}}",
     "main.chat.reply": "Atsakyti",
