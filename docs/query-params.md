@@ -10,7 +10,7 @@ The IRC client supports URL query parameters to pre-configure the connection and
 | `port` | number | Port number (1-65535), overrides port in server param |
 | `tls` | boolean | Enable/disable TLS encryption (`true`, `false`, `1`, `0`) |
 | `channel` | string | Channel(s) to auto-join after connecting (comma-separated) |
-| `background` | string | URL of a background image for the wizard |
+| `background` | string | URL of a background image for the wizard, or `none` to let the embedding page show through |
 
 ## Parameter Details
 
@@ -57,6 +57,13 @@ The `channel` parameter specifies which channel(s) to join after connecting. Whe
 - **Multiple channels**: `channel=%23general,%23help,%23random` (comma-separated)
 
 **Important:** The `#` character must be URL-encoded as `%23`, or placed at the end of the URL where browsers interpret it as a fragment.
+
+### background
+
+The wizard's background:
+- **Not given**: a gradient on the client's own page; the theme's plain background when the client is in an iframe on another site.
+- **Image URL**: that picture, darkened a little so the cards stay readable.
+- **`none`**: no background at all, so the page embedding the client shows through around the cards. The client's light or dark mode should match the page: a browser paints an iframe whose color scheme differs from its page on an opaque backdrop.
 
 ## Examples
 

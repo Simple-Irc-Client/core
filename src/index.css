@@ -581,3 +581,8 @@
 .sic-msg[data-debug][data-category='kick'] {
   font-style: italic;
 }
+
+/* `?background=none`: the site embedding the wizard shows through it (see WizardPage) */
+html[data-transparent-page] body {
+  background: transparent;
+}
