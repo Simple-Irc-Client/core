@@ -1,12 +1,30 @@
 // https://ircv3.net/specs/extensions/sasl-3.1.html, https://ircv3.net/specs/extensions/sasl-3.2.html
 
 import { encryptString, decryptString, isEncryptionAvailable, initSessionEncryption } from '@/network/encryption';
+import { parseSaslMechanisms } from '@/network/irc/capabilities';
+import { createScramClient, ScramError, type ScramClient } from '@/network/irc/scram';
 
-export type SaslMechanism = 'PLAIN' | 'EXTERNAL';
+export type SaslMechanism = 'PLAIN' | 'EXTERNAL' | 'SCRAM-SHA-256';
+
+/** Lines to send back, or why the exchange stops */
+export type SaslAnswer =
+  | { kind: 'respond'; lines: string[] }
+  | { kind: 'abort'; reason: 'noCredentials' | 'unexpected' | 'serverNotVerified' };
+
+/** AUTHENTICATE payloads come in chunks of this size; a shorter one (or "+") ends the payload */
+const SASL_CHUNK_SIZE = 400;
 
 export type SaslState = 'none' | 'requested' | 'authenticating' | 'success' | 'failed';
 
 let saslState: SaslState = 'none';
+let saslMechanism: SaslMechanism = 'PLAIN';
+/** PLAIN was tried after SCRAM failed on this connection: it gets no second fallback */
+let hasFallenBackToPlain = false;
+let scramClient: ScramClient | undefined;
+/** The server's AUTHENTICATE chunks received so far */
+let receivedPayload = '';
+/** Moves on with every new exchange, so an answer computed for an earlier one is dropped */
+let exchange = 0;
 let saslAccount: string | null = null;
 let saslPassword: string | null = null;
 let authenticatedAccount: string | null = null;
@@ -28,7 +46,44 @@ export const setSaslState = (state: SaslState): void => {
   if (state === 'success' || state === 'failed') {
     saslAccount = null;
     saslPassword = null;
+    scramClient = undefined;
   }
+};
+
+export const getSaslMechanism = (): SaslMechanism => saslMechanism;
+
+export const chooseSaslMechanism = (advertised: string | undefined): 'SCRAM-SHA-256' | 'PLAIN' =>
+  parseSaslMechanisms(advertised ?? '').includes('SCRAM-SHA-256') ? 'SCRAM-SHA-256' : 'PLAIN';
+
+/** Starts an exchange with the best mechanism the server offers; PLAIN once SCRAM has failed on this connection */
+export const beginSaslExchange = (advertised: string | undefined): SaslMechanism => {
+  saslMechanism = hasFallenBackToPlain ? 'PLAIN' : chooseSaslMechanism(advertised);
+  saslState = 'requested';
+  scramClient = undefined;
+  receivedPayload = '';
+  exchange += 1;
+  return saslMechanism;
+};
+
+/** A SCRAM login the server refused can still go through with PLAIN, once (accounts without SCRAM credentials) */
+export const canFallBackToPlain = (): boolean => saslMechanism === 'SCRAM-SHA-256' && !hasFallenBackToPlain && isSaslInProgress();
+
+export const fallBackToPlain = (): SaslMechanism => {
+  hasFallenBackToPlain = true;
+  return beginSaslExchange(undefined);
+};
+
+export const getSaslExchange = (): number => exchange;
+
+/** The whole payload once its last chunk is in, undefined while more are to come */
+export const collectSaslChunk = (chunk: string): string | undefined => {
+  if (chunk.length === SASL_CHUNK_SIZE) {
+    receivedPayload += chunk;
+    return undefined;
+  }
+  const payload = chunk === '+' && receivedPayload !== '' ? receivedPayload : receivedPayload + chunk;
+  receivedPayload = '';
+  return payload;
 };
 
 export const getAuthenticatedAccount = (): string | null => authenticatedAccount;
@@ -59,15 +114,22 @@ export const getSaslPassword = (): string | null => saslPassword;
 
 export const resetSaslState = (): void => {
   saslState = 'none';
+  saslMechanism = 'PLAIN';
+  hasFallenBackToPlain = false;
+  scramClient = undefined;
+  receivedPayload = '';
+  exchange += 1;
   authenticatedAccount = null;
   identifySent = false;
   // Credentials are kept for reconnect
 };
 
+/** SASL sends text as UTF-8; btoa alone takes only Latin-1 */
+const encodeBase64Utf8 = (text: string): string => btoa(String.fromCodePoint(...new TextEncoder().encode(text)));
+
 /** base64(authzid NUL authcid NUL password) */
 export const encodeSaslPlain = (account: string, password: string, authzid = ''): string => {
-  const payload = `${authzid}\0${account}\0${password}`;
-  return btoa(payload);
+  return encodeBase64Utf8(`${authzid}\0${account}\0${password}`);
 };
 
 /** 400-byte AUTHENTICATE chunks, leaving room under the 512-byte line limit. */
@@ -87,26 +149,56 @@ export const chunkSaslPayload = (payload: string): string[] => {
   return chunks;
 };
 
-/** Responses to send, or null to abort. */
-export const handleSaslChallenge = (
-  challenge: string,
-  mechanism: SaslMechanism,
-): string[] | null => {
-  if (mechanism === 'PLAIN') {
-    if (challenge === '+') {
-      const account = getSaslAccount();
-      const password = getSaslPassword();
+const decodeBase64Utf8 = (base64: string): string => new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.codePointAt(0) ?? 0));
 
-      if (!account || !password) {
-        return null;
-      }
+const respondWith = (text: string): SaslAnswer => ({ kind: 'respond', lines: chunkSaslPayload(encodeBase64Utf8(text)) });
 
-      const payload = encodeSaslPlain(account, password);
-      return chunkSaslPayload(payload);
-    }
+const answerPlain = (challenge: string): SaslAnswer => {
+  if (challenge !== '+') {
+    return { kind: 'abort', reason: 'unexpected' };
   }
+  if (!saslAccount || !saslPassword) {
+    return { kind: 'abort', reason: 'noCredentials' };
+  }
+  return { kind: 'respond', lines: chunkSaslPayload(encodeSaslPlain(saslAccount, saslPassword)) };
+};
 
-  return null;
+/** client-first on "+", the proof on server-first, an empty response once server-final proves the server */
+const answerScram = async (challenge: string): Promise<SaslAnswer> => {
+  if (challenge === '+') {
+    if (!saslAccount || !saslPassword) {
+      return { kind: 'abort', reason: 'noCredentials' };
+    }
+    scramClient = createScramClient(saslAccount, saslPassword);
+    return respondWith(scramClient.clientFirst);
+  }
+  if (scramClient === undefined) {
+    return { kind: 'abort', reason: 'unexpected' };
+  }
+  try {
+    const message = decodeBase64Utf8(challenge);
+    if (message.startsWith('v=') || message.startsWith('e=')) {
+      return scramClient.verify(message) ? { kind: 'respond', lines: ['+'] } : { kind: 'abort', reason: 'serverNotVerified' };
+    }
+    return respondWith(await scramClient.respond(message));
+  } catch (error) {
+    if (error instanceof ScramError || error instanceof DOMException) {
+      return { kind: 'abort', reason: 'serverNotVerified' };
+    }
+    throw error;
+  }
+};
+
+/** The answer to the server's whole AUTHENTICATE payload, for the mechanism being used */
+export const handleSaslChallenge = async (challenge: string, mechanism: SaslMechanism): Promise<SaslAnswer> => {
+  switch (mechanism) {
+    case 'PLAIN':
+      return answerPlain(challenge);
+    case 'SCRAM-SHA-256':
+      return answerScram(challenge);
+    default:
+      return { kind: 'abort', reason: 'unexpected' };
+  }
 };
 
 export const isSaslInProgress = (): boolean => {

@@ -496,15 +496,26 @@ export const createIrcClient = async (nick: string, host = '127.0.0.1', port = t
 };
 
 /** Registers an account whose SASL logins all attach to one session: ergo's stand-in for a bouncer */
-export const registerMulticlientAccount = async ({ account, password }: SaslCredentials): Promise<void> => {
+/** A NickServ account on the test server, left logged out so the app can log in to it */
+export const registerAccount = async (credentials: SaslCredentials): Promise<void> => {
+  await withRegistrar(credentials, async () => {});
+};
+
+export const registerMulticlientAccount = async (credentials: SaslCredentials): Promise<void> => {
+  await withRegistrar(credentials, async (registrar) => {
+    const multiclient = registrar.waitForLine((line) => line.includes('Multiclient functionality is currently enabled'));
+    registrar.sendMessage('NickServ', 'SET MULTICLIENT ON');
+    await multiclient;
+  });
+};
+
+/** Registers the account, lets `configure` set it up, then disconnects to free the nick for the next login */
+const withRegistrar = async ({ account, password }: SaslCredentials, configure: (registrar: IrcClient) => Promise<void>): Promise<void> => {
   const registrar = await createIrcClient(account);
   const created = registrar.waitForLine((line) => line.includes('Account created'));
   registrar.sendMessage('NickServ', `REGISTER ${password}`);
   await created;
-  const multiclient = registrar.waitForLine((line) => line.includes('Multiclient functionality is currently enabled'));
-  registrar.sendMessage('NickServ', 'SET MULTICLIENT ON');
-  await multiclient;
-  // Frees the nick for the next login
+  await configure(registrar);
   const closed = registrar.waitForLine((line) => line.startsWith('ERROR'));
   registrar.disconnect();
   await closed;

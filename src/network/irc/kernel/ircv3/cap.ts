@@ -1,12 +1,12 @@
 import i18next from '@/app/i18n';
 import { MessageColor } from '@/config/theme';
-import { addAvailableCapabilities, endCapNegotiation, getCapabilitiesToRequest, isCapabilityEnabled, markCapabilitiesAcknowledged, markCapabilitiesRequested, parseCapabilityList, removeCapabilities, setAwaitingMoreCaps } from '@/network/irc/capabilities';
+import { addAvailableCapabilities, endCapNegotiation, getCapabilitiesToRequest, getCapabilityValue, isCapabilityEnabled, markCapabilitiesAcknowledged, markCapabilitiesRequested, parseCapabilityList, removeCapabilities, setAwaitingMoreCaps } from '@/network/irc/capabilities';
 import { handleSocketClose } from '@/network/irc/kernel/connection';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { sendBouncerBind } from '@/network/irc/bouncer';
 import { ircDisconnect, ircRequestMetadata, ircSendRawMessage } from '@/network/irc/network';
 import { sendPreAway } from '@/network/irc/preAway';
-import { getSaslAccount, getSaslPassword, saveSaslCredentialsForReconnect, setSaslState } from '@/network/irc/sasl';
+import { beginSaslExchange, getSaslAccount, getSaslPassword, saveSaslCredentialsForReconnect } from '@/network/irc/sasl';
 import { setSTSPolicy } from '@/network/irc/store/stsStore';
 import { createSTSPolicy, getCurrentConnectionHost, isCurrentConnectionSecure, parseSTSValue, setPendingSTSUpgrade } from '@/network/irc/sts';
 import { setAddMessageToAllChannels } from '@features/channels/store/channels';
@@ -158,8 +158,7 @@ export const requestCapabilities = (): void => {
 };
 
 export const startSaslAuthentication = (): void => {
-  setSaslState('requested');
-  ircSendRawMessage('AUTHENTICATE PLAIN');
+  ircSendRawMessage(`AUTHENTICATE ${beginSaslExchange(getCapabilityValue('sasl'))}`);
 };
 
 export const finishCapNegotiation = (): void => {

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { PASSWORD_FILE } from './global-setup';
+import { type SaslCredentials } from './irc-client';
 import { testServer } from './test-server';
 
 /** Each browser project runs every spec at once on the same servers: this suffix keeps their nicks and channels apart */
@@ -115,6 +116,14 @@ export const skipBouncerAccount = async (page: Page): Promise<void> => {
   await page.getByRole('button', { name: 'Skip' }).click();
 };
 
+/** The bouncer account step logs in with SASL, on a bouncer or on any server offering it */
+const fillBouncerAccount = async (page: Page, { account, password }: SaslCredentials): Promise<void> => {
+  await expect(page.getByRole('heading', { name: 'Bouncer account' })).toBeVisible();
+  await page.getByLabel('Username').fill(account);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Next' }).click();
+};
+
 /** How long the wizard waits, once connected, for NickServ to say the nick is registered (WizardLoading) */
 const WIZARD_NICKSERV_WAIT_MS = 5_000;
 
@@ -126,9 +135,9 @@ const WIZARD_NICKSERV_WAIT_MS = 5_000;
 export const connectViaWizard = async (
   page: Page,
   nick: string,
-  options: { channels?: string[] } = {},
+  options: { channels?: string[]; login?: SaslCredentials } = {},
 ): Promise<void> => {
-  await reachWizardChannelStep(page, nick);
+  await reachWizardChannelStep(page, nick, options.login);
 
   // Step 4: Channels - join or skip
   if (options.channels && options.channels.length > 0) {
@@ -153,7 +162,7 @@ export const connectViaWizard = async (
 };
 
 /** Goes through the wizard's nick, server and loading steps to the channel step, connected to the project's test server */
-export const reachWizardChannelStep = async (page: Page, nick: string): Promise<void> => {
+export const reachWizardChannelStep = async (page: Page, nick: string, login?: SaslCredentials): Promise<void> => {
   // The page's clock, so the wizard's wait for NickServ can be passed at once
   await page.clock.install();
 
@@ -168,8 +177,8 @@ export const reachWizardChannelStep = async (page: Page, nick: string): Promise<
   await page.getByLabel('Server password').fill(getServerPassword());
 
   await page.getByRole('button', { name: 'Next' }).click();
-  // Skipping it connects and goes to the loading step
-  await skipBouncerAccount(page);
+  // Either connects and goes to the loading step
+  await (login === undefined ? skipBouncerAccount(page) : fillBouncerAccount(page, login));
 
   // Step 3: Loading - wait for connection, then past the password check
   await page.getByText('Connected').waitFor({ timeout: 15_000 });
