@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Tidak disambungkan ke pelayan",
     "main.chat.notConnectedDescription": "Buka menu profil anda dan ketik Sambung untuk bermula.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Mesej baharu",
     "main.chat.addReaction": "Tambah reaksi",
     "main.chat.reaction": "{{emoji}} daripada {{nicks}}",
     "main.chat.reply": "Balas",

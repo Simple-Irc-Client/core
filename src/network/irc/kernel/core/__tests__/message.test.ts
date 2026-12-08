@@ -10,6 +10,7 @@ import * as capabilitiesFile from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as notificationsFile from '@/runtime/notifications';
 import * as soundsFile from '@features/sounds/sounds';
+import * as attentionFile from '@/runtime/attention';
 import { clearReadMarkers } from '@/network/irc/readMarkers';
 import { clearServiceRequests, noteServiceRequest } from '@/network/irc/serviceRequests';
 import { createLabel } from '@/network/irc/labels';
@@ -315,6 +316,22 @@ describe('kernel core/message', () => {
     expect(mockSetAddMessage).toHaveBeenNthCalledWith(1, expect.objectContaining({ target: DEBUG_CHANNEL, message: `>> ${line}` }));
     expect(mockSetAddMessage).toHaveBeenNthCalledWith(2, expect.objectContaining({ target: '#sic', message: 'test 1' }));
     expect(mockSetAddMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts a message in the open channel as unread while the app is in the background', () => {
+    vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(settingsFile, 'getUserModes').mockImplementation(() => defaultUserModes);
+    vi.spyOn(settingsFile, 'getCurrentNick').mockImplementation(() => 'SIC-test');
+    vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => true);
+    vi.spyOn(channelsFile, 'setTyping').mockImplementation(() => {});
+    vi.spyOn(usersFile, 'getUser').mockImplementation(() => undefined);
+    vi.spyOn(settingsFile, 'getCurrentChannelName').mockImplementation(() => '#sic');
+    vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(false);
+    const mockSetIncreaseUnreadMessages = vi.spyOn(channelsFile, 'setIncreaseUnreadMessages').mockImplementation(() => {});
+
+    new Kernel({ type: 'raw', line: ':SIC-test2!~mero@host PRIVMSG #sic :written while away' }).handle();
+
+    expect(mockSetIncreaseUnreadMessages).toHaveBeenCalledWith('#sic');
   });
 
   it('test raw PRIVMSG #1 priv', () => {

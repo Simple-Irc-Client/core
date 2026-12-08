@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Topic from '../Topic';
 import * as DrawersContext from '@/providers/DrawersContext';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as settingsStore from '@features/settings/store/settings';
 import * as usersStore from '@features/users/store/users';
 import * as channelsStore from '@features/channels/store/channels';
@@ -76,7 +77,7 @@ describe('Topic', () => {
     });
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({ topic, messages: [], users: [], typing: [], setUpdateTopic: vi.fn(), setUpdateMessages: vi.fn(), setUpdateUsers: vi.fn(), setUpdateTyping: vi.fn(), setClearAll: vi.fn() })
+      selector(currentStoreState({ topic }))
     );
 
     vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>

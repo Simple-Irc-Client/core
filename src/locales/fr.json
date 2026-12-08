@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Non connecté au serveur",
     "main.chat.notConnectedDescription": "Ouvrez le menu de votre profil et appuyez sur Se connecter pour commencer.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Nouveaux messages",
     "main.chat.addReaction": "Ajouter une réaction",
     "main.chat.reaction": "{{emoji}} de {{nicks}}",
     "main.chat.reply": "Répondre",

@@ -6,6 +6,7 @@ import type { Message } from '@shared/types';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { useCurrentStore } from '@features/chat/store/current';
 import DateSeparator from './DateSeparator';
+import NewMessagesLine from './NewMessagesLine';
 import { useContextMenuActions } from '@/providers/ContextMenuContext';
 import NotConnected from './NotConnected';
 import DisconnectedBanner from './DisconnectedBanner';
@@ -34,6 +35,7 @@ const Chat = () => {
   const fontSize = useSettingsStore((state) => state.fontSize);
   const isConnected = useSettingsStore((state) => state.isConnected);
   const messages = useCurrentStore((state) => state.messages);
+  const newMessagesFrom = useCurrentStore((state) => state.newMessagesFrom);
   const membershipEvents = useSettingsStore((state) => state.membershipEvents);
   const myNick = useSettingsStore((state) => state.nick);
   const caseMapping = useSettingsStore((state) => state.caseMapping);
@@ -60,7 +62,10 @@ const Chat = () => {
   const canRedactHere = !isDebug && isRedactionEnabled();
   const canRedactAny = canRedactHere && canRedactOthers(myChannelFlags);
 
-  const rows = useMemo(() => buildChatRows(messages, { isDebug, membershipEvents, fold, myNick }), [messages, isDebug, membershipEvents, fold, myNick]);
+  const rows = useMemo(
+    () => buildChatRows(messages, { isDebug, membershipEvents, fold, myNick, newMessagesFrom }),
+    [messages, isDebug, membershipEvents, fold, myNick, newMessagesFrom],
+  );
 
   const toggleRun = useCallback((id: string) => {
     setExpandedRuns((expanded) => {
@@ -74,7 +79,7 @@ const Chat = () => {
 
   const messagesByMsgid = useMemo(() => new Map(messages.flatMap((message) => (message.msgid === undefined ? [] : [[message.msgid, message] as const]))), [messages]);
 
-  const { containerRef, handleScroll, isFarFromBottom, jumpToBottom, handleShowMessage } = useChatScroll(currentChannelName, messages, isConnected);
+  const { containerRef, handleScroll, isFarFromBottom, jumpToBottom, handleShowMessage } = useChatScroll(currentChannelName, messages, isConnected, newMessagesFrom);
 
   return (
     <div className="relative h-full">
@@ -103,7 +108,7 @@ const Chat = () => {
         </div>
         {!isConnected && messages.length === 0 && <NotConnected />}
         <div className="pt-0 pb-0">
-          {rows.map(({ item, showDateSeparator, currentDate, grouped }) => {
+          {rows.map(({ item, showDateSeparator, showNewMessagesLine, currentDate, grouped }) => {
             const renderMessage = (message: Message, isGrouped: boolean) => (
               <ChatMessage
                 message={message}
@@ -124,6 +129,7 @@ const Chat = () => {
               return (
                 <div key={`message-${item.message.id}`} data-message-id={item.message.id}>
                   {showDateSeparator && <DateSeparator date={currentDate} fontSizeClass={fontSizeClass} />}
+                  {showNewMessagesLine && <NewMessagesLine fontSizeClass={fontSizeClass} />}
                   {renderMessage(item.message, grouped)}
                 </div>
               );

@@ -57,15 +57,14 @@ import {
 } from '../settings';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { clearMonitorList } from '@features/monitor/store/monitor';
-import { forgetChannelsToAutoJoin, setChannelsClearAll, setClearUnreadMessages } from '@features/channels/store/channels';
-import { markRead } from '@/network/irc/readMarkers';
+import { forgetChannelsToAutoJoin, setChannelsClearAll } from '@features/channels/store/channels';
+import { readWindow } from '@features/chat/newMessages';
 import { getReplyTo, setReplyTo } from '@features/replies/store/replyTo';
 
 vi.mock('@features/channels/store/channels', () => ({
   getMessages: vi.fn(() => []),
   getTopic: vi.fn(() => ''),
   getTyping: vi.fn(() => []),
-  setClearUnreadMessages: vi.fn(),
   setChannelsClearAll: vi.fn(),
   forgetChannelsToAutoJoin: vi.fn(),
 }));
@@ -100,8 +99,8 @@ vi.mock('@/network/irc/network', () => ({
   ircDisconnect: vi.fn(),
 }));
 
-vi.mock('@/network/irc/readMarkers', () => ({
-  markRead: vi.fn(),
+vi.mock('@features/chat/newMessages', () => ({
+  readWindow: vi.fn(),
 }));
 
 describe('settings store', () => {
@@ -340,12 +339,11 @@ describe('settings store', () => {
       expect(getChannelTypes()).toEqual(['#', '&']);
     });
 
-    it('should mark the channel it switches to as read, here and on the server', () => {
+    it('should read the channel it switches to', () => {
       setCurrentChannelName('#chan', ChannelCategory.channel);
 
       expect(getCurrentChannelName()).toBe('#chan');
-      expect(setClearUnreadMessages).toHaveBeenCalledWith('#chan');
-      expect(markRead).toHaveBeenCalledWith('#chan');
+      expect(readWindow).toHaveBeenCalledWith('#chan');
     });
   });
 

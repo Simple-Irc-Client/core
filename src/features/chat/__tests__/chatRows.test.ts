@@ -51,4 +51,20 @@ describe('buildChatRows', () => {
 
     expect(grouping([info, said('alice', '2026-10-25T10:01:00')])).toEqual([false, false]);
   });
+
+  it('puts the new messages line above the message it starts at, and starts a group there', () => {
+    const seen = said('alice', '2026-10-25T10:00:00');
+    const unseen = said('alice', '2026-10-25T10:01:00');
+
+    const rows = buildChatRows([seen, unseen], { ...options, newMessagesFrom: unseen.id });
+
+    expect(rows.map((row) => row.showNewMessagesLine)).toEqual([false, true]);
+    expect(rows.map((row) => row.grouped)).toEqual([false, false]);
+  });
+
+  it('shows no new messages line when every message was seen', () => {
+    const rows = buildChatRows([said('alice', '2026-10-25T10:00:00')], options);
+
+    expect(rows.map((row) => row.showNewMessagesLine)).toEqual([false]);
+  });
 });

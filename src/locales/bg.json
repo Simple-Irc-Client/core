@@ -104,6 +104,7 @@
     "main.chat.notConnected": "Няма връзка със сървъра",
     "main.chat.notConnectedDescription": "Отвори менюто на профила си и натисни Свържи се, за да започнеш.",
     "main.chat.dateChanged": "{{date}}",
+    "main.chat.newMessages": "Нови съобщения",
     "main.chat.addReaction": "Добави реакция",
     "main.chat.reaction": "{{emoji}} от {{nicks}}",
     "main.chat.reply": "Отговори",
