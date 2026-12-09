@@ -23,7 +23,6 @@ const subtle = webcrypto.subtle;
 const PROTOCOL_VERSION = '2';
 const PROTOCOL_LABEL = `sic-e2ee-v${PROTOCOL_VERSION}`;
 const MAX_CHUNK_CHARS = 320;
-export const CTCP = '\x01';
 
 const ECDH_PARAMS: EcKeyGenParams = { name: 'ECDH', namedCurve: 'P-256' };
 
@@ -193,18 +192,6 @@ export class E2eePeer {
 export const handshakeKeys = (verb: 'OFFER' | 'ACCEPT', body: string | null): { identityKeyB64: string; ephemeralKeyB64: string } | null => {
   const match = new RegExp(`^SIC-E2EE ${verb} ${PROTOCOL_VERSION} (\\S+) (\\S+)$`).exec(body ?? '');
   return match?.[1] !== undefined && match[2] !== undefined ? { identityKeyB64: match[1], ephemeralKeyB64: match[2] } : null;
-};
-
-/** Extract the CTCP body from a raw IRC line, or null if it carries none. */
-export const ctcpBody = (line: string): string | null => {
-  const colon = line.indexOf(' :');
-  if (colon === -1) {
-    return null;
-  }
-  const trailing = line.slice(colon + 2);
-  return trailing.startsWith(CTCP) && trailing.endsWith(CTCP) && trailing.length > 1
-    ? trailing.slice(1, -1)
-    : null;
 };
 
 /** Reassemble `SICE` frames; returns the full payload once the last chunk lands. */
