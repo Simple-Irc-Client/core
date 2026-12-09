@@ -100,11 +100,37 @@ export interface NamesUser {
   maxPermission: number;
 }
 
+/** One reply of a WHO we sent for a channel */
+export interface WhoUser {
+  nick: string;
+  ident: string;
+  hostname: string;
+  channel: string;
+  flags: string[];
+  maxPermission: number;
+  /** Empty when the server sent none */
+  realname: string;
+  /** Only "gone" is reported for sure: a reply without it leaves the away state as it was */
+  isAway: boolean;
+  /** WHOX only: null when not logged in, undefined when not asked for */
+  account: string | null | undefined;
+}
+
+/** What a WHO reply says about someone already known */
+const whoChanges = ({ ident, hostname, realname, isAway, account }: WhoUser): Partial<User> => ({
+  ident,
+  hostname,
+  ...(realname !== '' && { realname }),
+  ...(isAway && { away: true }),
+  ...(account !== undefined && { account: account ?? undefined }),
+});
+
 interface UsersStore {
   users: User[];
 
   setAddUser: (newUser: User) => void;
   setNamesUsers: (channelName: string, entries: NamesUser[]) => void;
+  setWhoUsers: (entries: WhoUser[]) => void;
   setRemoveUser: (nick: string, channelName: string) => void;
   /** We left the channel: its whole roster goes, in one update */
   setLeaveChannel: (channelName: string) => void;
@@ -207,6 +233,44 @@ export const useUsersStore = create<UsersStore>()(
           if (!changed) {
             return state;
           }
+          // Only appended to: the positions worked out above are the new index
+          indexedUsers = users;
+          positionByNick = indexByNick;
+          return { users };
+        });
+      },
+      setWhoUsers: (entries: WhoUser[]): void => {
+        set((state) => {
+          const mapping = getCaseMapping();
+          const indexByNick = new Map(getPositions(state.users));
+          const users = [...state.users];
+
+          for (const entry of entries) {
+            const key = foldName(entry.nick, mapping);
+            const index = indexByNick.get(key);
+            const user = index === undefined ? undefined : users[index];
+
+            if (index !== undefined && user !== undefined) {
+              users[index] = assign(whoChanges(entry))(user);
+              continue;
+            }
+            if (users.length >= MAX_USERS) {
+              continue;
+            }
+            const buffered = pendingMetadata.get(key);
+            pendingMetadata.delete(key);
+            indexByNick.set(key, users.length);
+            users.push({
+              nick: entry.nick,
+              ident: entry.ident,
+              hostname: entry.hostname,
+              flags: [],
+              channels: [{ name: entry.channel, flags: entry.flags, maxPermission: entry.maxPermission }],
+              ...whoChanges(entry),
+              ...buffered,
+            });
+          }
+
           // Only appended to: the positions worked out above are the new index
           indexedUsers = users;
           positionByNick = indexByNick;
@@ -331,6 +395,20 @@ export const setNamesUsers = (channelName: string, entries: NamesUser[]): void =
 
   // A roster can also name the peer of an open DM window, whose participant list is derived from the same users
   if (affectsCurrentView([channelName], entries.map((entry) => entry.nick))) {
+    scheduleCurrentUsersSync();
+  }
+};
+
+// One update per channel's WHO: a setter per reply field was quadratic on busy channels
+export const setWhoUsers = (entries: WhoUser[]): void => {
+  if (entries.length === 0) {
+    return;
+  }
+
+  useUsersStore.getState().setWhoUsers(entries);
+
+  const channels = [...new Set(entries.map((entry) => entry.channel))];
+  if (affectsCurrentView(channels, entries.map((entry) => entry.nick))) {
     scheduleCurrentUsersSync();
   }
 };

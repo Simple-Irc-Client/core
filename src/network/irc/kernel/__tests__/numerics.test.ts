@@ -4,9 +4,11 @@ import { STATUS_CHANNEL } from '@/config/config';
 import * as channelsFile from '@features/channels/store/channels';
 import * as settingsFile from '@features/settings/store/settings';
 import * as usersFile from '@features/users/store/users';
+import { requestChannelWho } from '@/network/irc/kernel/core/who';
 import * as networkFile from '@/network/irc/network';
 import { MessageCategory } from '@shared/types';
 import '@/app/i18n';
+import { defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
 
 const handle = (line: string): void => {
   new Kernel({ type: 'raw', line }).handle();
@@ -110,49 +112,36 @@ describe('dedicated numeric handlers', () => {
   });
 
   describe('354 RPL_WHOSPCRPL', () => {
-    beforeEach(() => {
-      vi.spyOn(usersFile, 'getHasUser').mockImplementation(() => true);
-      vi.spyOn(usersFile, 'setUserHost').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserRealname').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserAway').mockImplementation(() => {});
-    });
+    /** What our WHO on #chan learned from `reply`, once the WHO has ended */
+    const whoUsersFrom = (reply: string): unknown => {
+      vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
+      const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
+      requestChannelWho('#chan');
+      handle(reply);
+      handle(':ergo.test 315 me #chan :End of WHO list');
+      return mockSetWhoUsers.mock.calls[0]?.[0];
+    };
 
     it('sets the account of a logged-in user', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice H alice_acc :Alice');
-
-      expect(mockSetUserAccount).toHaveBeenCalledWith('alice', 'alice_acc');
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice H alice_acc :Alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: 'alice_acc' })]);
     });
 
     it('clears the account when the user is not logged in', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice H 0 :Alice');
-
-      expect(mockSetUserAccount).toHaveBeenCalledWith('alice', null);
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice H 0 :Alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: null })]);
     });
 
-    it('sets realname and away for a user it adds', () => {
-      vi.spyOn(usersFile, 'getHasUser').mockImplementation(() => false);
-      const mockSetAddUser = vi.spyOn(usersFile, 'setAddUser').mockImplementation(() => {});
-      const mockSetUserRealname = vi.spyOn(usersFile, 'setUserRealname').mockImplementation(() => {});
-      const mockSetUserAway = vi.spyOn(usersFile, 'setUserAway').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
+    it('takes realname, away state and channel modes from the reply', () => {
+      vi.spyOn(settingsFile, 'getUserModes').mockReturnValue(defaultUserModes);
 
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice G@ 0 :Alice Example');
-
-      expect(mockSetAddUser).toHaveBeenCalledWith(expect.objectContaining({ nick: 'alice' }));
-      expect(mockSetUserRealname).toHaveBeenCalledWith('alice', 'Alice Example');
-      expect(mockSetUserAway).toHaveBeenCalledWith('alice', true);
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice G@ 0 :Alice Example'))
+        .toEqual([expect.objectContaining({ nick: 'alice', channel: '#chan', flags: ['@'], realname: 'Alice Example', isAway: true })]);
     });
 
     it('does not set an account when the reply is truncated', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice');
-
-      expect(mockSetUserAccount).not.toHaveBeenCalled();
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: undefined })]);
     });
   });
 
