@@ -16,7 +16,7 @@ import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
 describe('kernel ircv3/cap', () => {
   setupKernelTest();
 
-  it('test CAP LS with STS saves SASL credentials before disconnect', () => {
+  it('test CAP LS with STS ends the connection but keeps the session credentials for the TLS one', () => {
     vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
     vi.spyOn(settingsFile, 'setSupportedOption').mockImplementation(() => {});
@@ -41,18 +41,17 @@ describe('kernel ircv3/cap', () => {
     }));
     vi.spyOn(stsStoreFile, 'setSTSPolicy').mockImplementation(() => {});
     vi.spyOn(stsFile, 'setPendingSTSUpgrade').mockImplementation(() => {});
-    const mockSaveSaslCredentials = vi.spyOn(saslFile, 'saveSaslCredentialsForReconnect').mockImplementation(async () => {});
-    const mockIrcDisconnect = vi.spyOn(networkFile, 'ircDisconnect').mockImplementation(() => {});
+    const mockForgetCredentials = vi.spyOn(saslFile, 'forgetSessionCredentials');
+    const mockEndIrcConnection = vi.spyOn(networkFile, 'endIrcConnection').mockImplementation(() => {});
 
     const line = ':irc.test.com CAP * LS :sts=port=6697,duration=300';
     new Kernel({ type: 'raw', line }).handle();
 
-    // SASL credentials should be saved before disconnect
-    expect(mockSaveSaslCredentials).toHaveBeenCalledTimes(1);
-    expect(mockIrcDisconnect).toHaveBeenCalledTimes(1);
+    expect(mockEndIrcConnection).toHaveBeenCalledTimes(1);
+    expect(mockForgetCredentials).not.toHaveBeenCalled();
   });
 
-  it('test CAP LS with STS triggers handleSocketClose directly after ircDisconnect', () => {
+  it('test CAP LS with STS triggers handleSocketClose directly after ending the connection', () => {
     vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
     vi.spyOn(settingsFile, 'setSupportedOption').mockImplementation(() => {});
@@ -77,10 +76,9 @@ describe('kernel ircv3/cap', () => {
     }));
     vi.spyOn(stsStoreFile, 'setSTSPolicy').mockImplementation(() => {});
     vi.spyOn(stsFile, 'setPendingSTSUpgrade').mockImplementation(() => {});
-    vi.spyOn(saslFile, 'saveSaslCredentialsForReconnect').mockImplementation(async () => {});
-    vi.spyOn(networkFile, 'ircDisconnect').mockImplementation(() => {});
+    vi.spyOn(networkFile, 'endIrcConnection').mockImplementation(() => {});
 
-    // After ircDisconnect, handleSocketClose should run, which needs these:
+    // After endIrcConnection, handleSocketClose should run, which needs these:
     vi.spyOn(stsFile, 'getPendingSTSUpgrade').mockImplementation(() => ({
       host: 'irc.test.com',
       port: 6697,

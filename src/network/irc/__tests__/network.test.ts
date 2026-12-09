@@ -21,10 +21,8 @@ const mockSetSaslCredentials = vi.fn();
 const mockGetSaslAccount = vi.fn();
 const mockGetSaslPassword = vi.fn();
 const mockResetSaslState = vi.fn();
-const mockClearSaslCredentials = vi.fn();
-const mockSaveSaslCredentialsForReconnect = vi.fn().mockResolvedValue(undefined);
+const mockForgetSessionCredentials = vi.fn();
 const mockRestoreSaslCredentials = vi.fn().mockResolvedValue(true);
-const mockClearSavedCredentials = vi.fn();
 const mockGetSaslState = vi.fn();
 const mockIsIdentifySent = vi.fn();
 const mockMarkIdentifySent = vi.fn();
@@ -34,10 +32,8 @@ vi.mock('../sasl', () => ({
   getSaslAccount: () => mockGetSaslAccount(),
   getSaslPassword: () => mockGetSaslPassword(),
   resetSaslState: () => mockResetSaslState(),
-  clearSaslCredentials: () => mockClearSaslCredentials(),
-  saveSaslCredentialsForReconnect: () => mockSaveSaslCredentialsForReconnect(),
+  forgetSessionCredentials: () => mockForgetSessionCredentials(),
   restoreSaslCredentials: () => mockRestoreSaslCredentials(),
-  clearSavedCredentials: () => mockClearSavedCredentials(),
   getSaslState: () => mockGetSaslState(),
   isIdentifySent: () => mockIsIdentifySent(),
   markIdentifySent: () => mockMarkIdentifySent(),
@@ -154,10 +150,8 @@ describe('network', () => {
     mockGetSaslAccount.mockClear();
     mockGetSaslPassword.mockClear();
     mockResetSaslState.mockClear();
-    mockClearSaslCredentials.mockClear();
-    mockSaveSaslCredentialsForReconnect.mockClear();
+    mockForgetSessionCredentials.mockClear();
     mockRestoreSaslCredentials.mockClear().mockResolvedValue(true);
-    mockClearSavedCredentials.mockClear();
     mockGetSaslState.mockClear().mockReturnValue('none');
     mockIsIdentifySent.mockClear().mockReturnValue(false);
     mockMarkIdentifySent.mockClear();
@@ -816,23 +810,6 @@ describe('network', () => {
       expect(mockSetAddMessageToAllChannels).not.toHaveBeenCalled();
     });
 
-    it('should save credentials before disconnect on inactivity timeout', async () => {
-      mockGetServer.mockReturnValue({
-        default: 0,
-        encoding: 'utf8',
-        network: 'TestNet',
-        servers: ['irc.test.net:6667'],
-      });
-      mockGetCurrentNick.mockReturnValue('testNick');
-
-      network.resetInactivityTimeout();
-
-      // Trigger timeout
-      await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
-    });
-
     it('should restore credentials when reconnecting after timeout', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
@@ -1083,9 +1060,7 @@ describe('network', () => {
       // Start inactivity timeout
       network.resetInactivityTimeout();
 
-      // Trigger timeout - should save credentials
       await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
 
       // Wait for reconnect
       await vi.advanceTimersByTimeAsync(2000);
@@ -1112,9 +1087,7 @@ describe('network', () => {
       // Start inactivity timeout
       network.resetInactivityTimeout();
 
-      // Trigger timeout - should save credentials
       await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
 
       // Wait for reconnect
       await vi.advanceTimersByTimeAsync(2000);
@@ -1456,7 +1429,7 @@ describe('network', () => {
       await network.ircReconnect();
 
       expect(mockResetSaslState).toHaveBeenCalled();
-      expect(mockClearSaslCredentials).not.toHaveBeenCalled();
+      expect(mockForgetSessionCredentials).not.toHaveBeenCalled();
     });
 
     it('should restore SASL credentials before connecting', async () => {

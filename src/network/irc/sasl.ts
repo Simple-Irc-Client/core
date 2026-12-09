@@ -31,18 +31,19 @@ let authenticatedAccount: string | null = null;
 /** NickServ IDENTIFY went out on this connection, as SASL's fallback or by the user */
 let identifySent = false;
 
-let savedEncryptedAccount: string | null = null;
-let savedEncryptedPassword: string | null = null;
-
-// Tracks an in-flight save so restoreSaslCredentials can await it
+/** Encrypted copy of the credentials, kept for every reconnect until the session ends */
+let sessionCredentials: { account: string; password: string } | null = null;
+// The encryption of the newest credentials; restoring waits for it
 let pendingSave: Promise<void> | null = null;
+/** Moves on whenever the credentials change or are forgotten, so an older encryption can't land late */
+let credentialsVersion = 0;
 
 export const getSaslState = (): SaslState => saslState;
 
 export const setSaslState = (state: SaslState): void => {
   saslState = state;
 
-  // Plaintext leaves memory once SASL completes; the encrypted copy survives for reconnects
+  // Plaintext leaves memory once SASL completes; the encrypted copy stays for reconnects
   if (state === 'success' || state === 'failed') {
     saslAccount = null;
     saslPassword = null;
@@ -92,9 +93,24 @@ export const setAuthenticatedAccount = (account: string | null): void => {
   authenticatedAccount = account;
 };
 
+/** Also keeps an encrypted copy for the reconnects of this session. */
 export const setSaslCredentials = (account: string, password: string): void => {
   saslAccount = account;
   saslPassword = password;
+  credentialsVersion += 1;
+  pendingSave = keepForSession(account, password, credentialsVersion).catch((error: unknown) => {
+    console.error('Failed to keep credentials for reconnects:', error);
+  });
+};
+
+const keepForSession = async (account: string, password: string, version: number): Promise<void> => {
+  if (!isEncryptionAvailable()) {
+    await initSessionEncryption();
+  }
+  const encrypted = { account: await encryptString(account), password: await encryptString(password) };
+  if (version === credentialsVersion) {
+    sessionCredentials = encrypted;
+  }
 };
 
 export const clearSaslCredentials = (): void => {
@@ -209,45 +225,28 @@ export const isSaslComplete = (): boolean => {
   return saslState === 'success' || saslState === 'failed';
 };
 
-/** Tracks the in-flight save so restoreSaslCredentials can await it even when callers fire-and-forget. */
-export const saveSaslCredentialsForReconnect = async (): Promise<void> => {
-  // Captured before any await: setSaslState('success') may clear them meanwhile
-  const account = saslAccount;
-  const password = saslPassword;
-  if (account && password) {
-    const save = (async () => {
-      if (!isEncryptionAvailable()) {
-        await initSessionEncryption();
-      }
-      savedEncryptedAccount = await encryptString(account);
-      savedEncryptedPassword = await encryptString(password);
-    })();
-    pendingSave = save;
-    await save;
-    pendingSave = null;
-  }
-};
-
+/** Puts the session's credentials back in memory for a new connection; false when there are none. */
 export const restoreSaslCredentials = async (): Promise<boolean> => {
-  if (pendingSave) {
-    await pendingSave;
+  await pendingSave;
+  if (sessionCredentials === null || !isEncryptionAvailable()) {
+    return false;
   }
-  if (savedEncryptedAccount && savedEncryptedPassword && isEncryptionAvailable()) {
-    try {
-      saslAccount = await decryptString(savedEncryptedAccount);
-      saslPassword = await decryptString(savedEncryptedPassword);
-      return true;
-    } catch (err) {
-      console.error('Failed to restore credentials:', err);
-      return false;
-    }
+  try {
+    saslAccount = await decryptString(sessionCredentials.account);
+    saslPassword = await decryptString(sessionCredentials.password);
+    return true;
+  } catch (err) {
+    console.error('Failed to restore credentials:', err);
+    return false;
   }
-  return false;
 };
 
-export const clearSavedCredentials = (): void => {
-  savedEncryptedAccount = null;
-  savedEncryptedPassword = null;
+/** The user left the network, or reconnecting gave up: no copy of the credentials is kept. */
+export const forgetSessionCredentials = (): void => {
+  clearSaslCredentials();
+  credentialsVersion += 1;
+  sessionCredentials = null;
+  pendingSave = null;
 };
 
 export const getNickServFallbackCredentials = (): { account: string; password: string } | null => {
