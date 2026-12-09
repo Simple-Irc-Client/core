@@ -16,7 +16,8 @@ export const testTag = (testInfo: TestInfo): string => `${projectTag(testInfo)}$
  * touching the page itself. Must be called before `page.goto`.
  *
  * Exposes `window.__closeAllWS()` — closes every OPEN/CONNECTING app socket and
- * returns `{ total, closed }`. Same technique the reconnect specs already use
+ * returns `{ total, closed }` — and `window.__setOffline(offline)`, which sets
+ * `navigator.onLine` and fires `offline`/`online`. Same technique the reconnect specs already use
  * inline; shared here so the mobile-reconnect and e2ee-reconnect specs agree on
  * it. Playwright's own `context.setOffline` is avoided on purpose: it doesn't
  * reliably surface a `close` event to the app on every browser.
@@ -46,6 +47,14 @@ export const installWebSocketKillSwitch = async (page: Page): Promise<void> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket.CLOSED = OrigWS.CLOSED;
 
+    let isOffline = false;
+    Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => !isOffline });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (globalThis as any).__setOffline = (offline: boolean) => {
+      isOffline = offline;
+      globalThis.dispatchEvent(new Event(offline ? 'offline' : 'online'));
+    };
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).__closeAllWS = () => {
       let closed = 0;
@@ -60,10 +69,23 @@ export const installWebSocketKillSwitch = async (page: Page): Promise<void> => {
   });
 };
 
-/** Force every live WebSocket on the page closed (see `installWebSocketKillSwitch`). */
+/** Force every live WebSocket on the page closed (see `installWebSocketKillSwitch`); the app reconnects by itself. */
 export const dropConnection = async (page: Page): Promise<void> => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (globalThis as any).__closeAllWS());
+};
+
+/** Loses the connection while the browser reports being offline: the app stays disconnected until `comeBackOnline`. */
+export const dropConnectionWhileOffline = async (page: Page): Promise<void> => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (globalThis as any).__setOffline(true));
+  await dropConnection(page);
+};
+
+/** The browser reports being online again, firing `online` (see `installWebSocketKillSwitch`). */
+export const comeBackOnline = async (page: Page): Promise<void> => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (globalThis as any).__setOffline(false));
 };
 
 const ERGO_HOST = 'localhost';

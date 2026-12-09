@@ -87,6 +87,7 @@ describe('kernel gateway hello', () => {
   });
 
   it('ends encrypted conversations with the connection when there is no gateway session', () => {
+    vi.mocked(networkFile.resetConnectionState).mockRestore();
     const endSessions = vi.spyOn(e2eeSessionFile, 'endAllSessions').mockImplementation(() => {});
 
     new Kernel({ type: 'close' }).handle();

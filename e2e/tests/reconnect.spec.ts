@@ -1,31 +1,33 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { connectViaWizard, dropConnection, installWebSocketKillSwitch, testTag } from '../helpers';
 
+const notConnected = (page: Page) => page.getByText('Not connected to server').first();
+
 test.describe('Reconnect', () => {
-  test('disconnect shows banner and manual reconnect works', async ({ page }, testInfo) => {
-    const tag = testTag(testInfo);
+  test.beforeEach(async ({ page }, testInfo) => {
     await installWebSocketKillSwitch(page);
     await page.goto('/');
-    await connectViaWizard(page, `reconnect-user-${tag}`, { channels: [] });
+    await connectViaWizard(page, `reconnect-user-${testTag(testInfo)}`, { channels: [] });
     await expect(page.locator('#message-input')).toBeVisible({ timeout: 10_000 });
+  });
 
-    // Close the app's WebSocket to simulate a disconnect: its onclose handler sets isConnected=false at once.
+  test('a lost connection comes back by itself', async ({ page }) => {
+    // Its onclose handler sets isConnected=false at once
     await dropConnection(page);
+    await expect(page.getByText(/Connection lost - reconnecting/).first()).toBeVisible({ timeout: 15_000 });
 
-    // Disconnect banner should appear (text appears in multiple places — sidebar, header, users panel)
-    await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
+    await expect(notConnected(page)).not.toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('#message-input')).toBeEnabled({ timeout: 10_000 });
+  });
 
-    // The Connect button should be visible in the disconnect banner
-    const reconnectButton = page.getByRole('button', { name: 'Connect' });
-    await expect(reconnectButton).toBeVisible();
+  test('after /quit the app stays disconnected until Connect is clicked', async ({ page }) => {
+    await page.locator('#message-input').fill('/quit bye');
+    await page.locator('#message-input').press('Enter');
+    await expect(notConnected(page)).toBeVisible({ timeout: 15_000 });
 
-    // Click reconnect
-    await reconnectButton.click();
+    await page.getByRole('button', { name: 'Connect' }).click();
 
-    // Banner should disappear once reconnected
-    await expect(page.getByText('Not connected to server').first()).not.toBeVisible({ timeout: 30_000 });
-
-    // Message input should be enabled again
+    await expect(notConnected(page)).not.toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#message-input')).toBeEnabled({ timeout: 10_000 });
   });
 });

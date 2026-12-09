@@ -7,7 +7,7 @@ import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
 import { resetChannelListRequest } from '@/network/irc/kernel/core/list';
 import { toUsername } from '@/network/irc/helpers';
 import { forgetGatewaySession, hasGatewaySession, rememberGatewaySession, takeExpectedGatewayHello } from '@/network/irc/gatewaySession';
-import { getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopKeepalive } from '@/network/irc/network';
+import { expectServerClose, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, reconnectUnlessServerClosed, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopConnectionTimers } from '@/network/irc/network';
 import { clearLabels } from '@/network/irc/labels';
 import { announcePresence } from '@/network/irc/preAway';
 import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRegain';
@@ -180,7 +180,7 @@ export const handleResumed = (complete: boolean): void => {
 };
 
 export const handleDisconnected = (): void => {
-  stopKeepalive();
+  stopConnectionTimers();
 
   const stsUpgrade = getPendingSTSUpgrade();
   if (stsUpgrade) {
@@ -199,10 +199,9 @@ export const handleDisconnected = (): void => {
   setLagMs(undefined);
   clearAllTyping();
 
-  // Session keys are per IRC connection; one the gateway may resume keeps them until resetConnectionState says otherwise
+  // A connection the gateway may resume keeps its state until the reconnect learns whether it was resumed
   if (!hasGatewaySession()) {
-    endAllSessions();
-    clearIncomingState();
+    resetConnectionState();
   }
 
   // MONITOR/WATCH dies with the socket, so stale presence can't be vouched for
@@ -217,6 +216,8 @@ export const handleDisconnected = (): void => {
     category: MessageCategory.info,
     color: MessageColor.info,
   });
+
+  reconnectUnlessServerClosed();
 };
 
 /** IRC socket close (not the WebSocket); drives the STS upgrade reconnect. */
@@ -260,6 +261,7 @@ export const onError = (ctx: IrcContext): void => {
   if (getPendingSTSUpgrade()) {
     return;
   }
+  expectServerClose();
 
   setAddMessageToAllChannels({
     id: ctx.tags.msgid ?? uuidv4(),

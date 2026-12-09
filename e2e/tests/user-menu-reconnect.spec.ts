@@ -1,15 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, testTag } from '../helpers';
-
-// Named *-reconnect.spec.ts: force-closing every socket runs in the reconnect project, after the rest of the suite
+import { connectViaWizard, testTag } from '../helpers';
 
 test.describe('User menu', () => {
-  test('offers Connect behind the gear once the connection drops', async ({ page }, testInfo) => {
-    await installWebSocketKillSwitch(page);
+  test('offers Connect behind the gear once the user has quit', async ({ page }, testInfo) => {
     await page.goto('/');
     await connectViaWizard(page, `menu-${testTag(testInfo)}`, { channels: [] });
 
-    await dropConnection(page);
+    await page.locator('#message-input').fill('/quit');
+    await page.locator('#message-input').press('Enter');
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     const userMenu = page.locator('[data-avatar-button]');

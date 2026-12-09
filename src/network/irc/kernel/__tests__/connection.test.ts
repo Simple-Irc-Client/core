@@ -7,6 +7,7 @@ import * as settingsFile from '@features/settings/store/settings';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networkFile from '@/network/irc/network';
 import * as stsFile from '@/network/irc/sts';
+import * as gatewaySessionFile from '@/network/irc/gatewaySession';
 import i18next from '@/app/i18n';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory } from '@shared/types';
@@ -122,15 +123,59 @@ describe('kernel connection', () => {
     });
   });
 
-  it('test close stops the active keepalive', () => {
-    vi.spyOn(settingsFile, 'setIsConnecting').mockImplementation(() => {});
-    vi.spyOn(settingsFile, 'setIsConnected').mockImplementation(() => {});
-    vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
-    const mockStopKeepalive = vi.spyOn(networkFile, 'stopKeepalive').mockImplementation(() => {});
+  describe('a connection that closed on its own', () => {
+    const closeQuietly = () => {
+      vi.spyOn(settingsFile, 'setIsConnecting').mockImplementation(() => {});
+      vi.spyOn(settingsFile, 'setIsConnected').mockImplementation(() => {});
+      vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
+      new Kernel({ type: 'close' }).handle();
+    };
 
-    new Kernel({ type: 'close' }).handle();
+    it('stops the keepalive and the watchdog', () => {
+      const stopTimers = vi.spyOn(networkFile, 'stopConnectionTimers');
 
-    expect(mockStopKeepalive).toHaveBeenCalled();
+      closeQuietly();
+
+      expect(stopTimers).toHaveBeenCalledOnce();
+    });
+
+    it('lets network decide on reconnecting', () => {
+      const reconnect = vi.spyOn(networkFile, 'reconnectUnlessServerClosed').mockImplementation(() => {});
+
+      closeQuietly();
+
+      expect(reconnect).toHaveBeenCalledOnce();
+    });
+
+    it('stops the timers of a failed reconnect attempt without starting another cycle', () => {
+      vi.spyOn(networkFile, 'getIsReconnecting').mockImplementation(() => true);
+      vi.spyOn(networkFile, 'handleReconnectFailure').mockImplementation(() => {});
+      const stopTimers = vi.spyOn(networkFile, 'stopConnectionTimers');
+      const reconnect = vi.spyOn(networkFile, 'reconnectUnlessServerClosed').mockImplementation(() => {});
+
+      closeQuietly();
+
+      expect(stopTimers).toHaveBeenCalledOnce();
+      expect(reconnect).not.toHaveBeenCalled();
+    });
+
+    it('ends the connection state in the one place every teardown uses', () => {
+      vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => false);
+      const resetState = vi.spyOn(networkFile, 'resetConnectionState');
+
+      closeQuietly();
+
+      expect(resetState).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the connection state a gateway session can resume', () => {
+      vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => true);
+      const resetState = vi.spyOn(networkFile, 'resetConnectionState');
+
+      closeQuietly();
+
+      expect(resetState).not.toHaveBeenCalled();
+    });
   });
 
   it('test close', () => {
@@ -290,6 +335,16 @@ describe('kernel connection', () => {
     expect(mockSetAddMessage).toHaveBeenCalledTimes(1);
     expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(expect.objectContaining({ message: 'Closing Link: [1.1.1.1] (Registration Timeout)' }));
     expect(mockSetAddMessageToAllChannels).toHaveBeenCalledTimes(1);
+  });
+
+  it('test raw ERROR marks the coming close as the server\'s, not one to reconnect after', () => {
+    vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
+    const expectServerClose = vi.spyOn(networkFile, 'expectServerClose');
+
+    new Kernel({ type: 'raw', line: 'ERROR :Closing Link: me[1.1.1.1] (Quit: bye)' }).handle();
+
+    expect(expectServerClose).toHaveBeenCalledOnce();
   });
 
   it('test raw ERROR skipped during STS upgrade', () => {

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, testTag } from '../helpers';
+import { connectViaWizard, dropConnectionWhileOffline, installWebSocketKillSwitch, testTag } from '../helpers';
 import { CTCP, ctcpBody, E2eePeer } from '../e2ee-peer';
 import { skipWithoutIrcv3, testServer } from '../test-server';
 
@@ -68,7 +68,7 @@ const handshakeWithBotAsInitiator = async (): Promise<void> => {
 };
 
 const dropAndWait = async (): Promise<void> => {
-  await dropConnection(page);
+  await dropConnectionWhileOffline(page);
   await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 };
 
