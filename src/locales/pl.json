@@ -597,6 +597,7 @@
     "e2ee.indicator.encrypted": "Szyfrowane end-to-end",
     "e2ee.indicator.decrypting": "Odszyfrowywanie…",
     "e2ee.indicator.failed": "Nie udało się odszyfrować",
+    "e2ee.indicator.outsideEncryption": "Wysłane bez szyfrowania, choć rozmowa jest szyfrowana",
     "e2ee.error.handshakeFailed": "Nie udało się nawiązać szyfrowania.",
     "e2ee.error.noHandshakeInProgress": "Żadna wymiana kluczy nie jest w toku.",
     "e2ee.error.versionMismatch": "{{nick}} używa niezgodnej wersji szyfrowania.",

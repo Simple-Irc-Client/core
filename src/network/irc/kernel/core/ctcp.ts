@@ -12,7 +12,7 @@ import { getCurrentNick, isSameName } from '@features/settings/store/settings';
 import { getUser } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
-import { announceHighlight, isHighlight, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
+import { announceHighlight, isHighlight, isOutsideEncryption, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
 
 // CTCP: \x01COMMAND params\x01
 export const handleCtcp = (ctx: IrcContext, nick: string, target: string, message: string): void => {
@@ -133,6 +133,7 @@ export const handleCtcpAction = (
     category: MessageCategory.me,
     color: MessageColor.me,
     highlight,
+    ...(isOutsideEncryption(ctx, conversation) && { isOutsideEncryption: true }),
   });
   trackReadPosition(ctx, window);
 

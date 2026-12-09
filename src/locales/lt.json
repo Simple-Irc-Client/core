@@ -597,6 +597,7 @@
     "e2ee.indicator.encrypted": "Šifruota visapusiškai",
     "e2ee.indicator.decrypting": "Iššifruojama…",
     "e2ee.indicator.failed": "Nepavyko iššifruoti",
+    "e2ee.indicator.outsideEncryption": "Išsiųsta nešifruota, nors pokalbis šifruojamas",
     "e2ee.error.handshakeFailed": "Nepavyko nustatyti šifravimo.",
     "e2ee.error.noHandshakeInProgress": "Šifravimo suderinimas nevyksta.",
     "e2ee.error.versionMismatch": "{{nick}} naudoja nesuderinamą šifravimo versiją.",

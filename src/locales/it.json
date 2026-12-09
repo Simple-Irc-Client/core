@@ -594,6 +594,7 @@
     "e2ee.indicator.encrypted": "Cifrato end-to-end",
     "e2ee.indicator.decrypting": "Decifratura…",
     "e2ee.indicator.failed": "Impossibile decifrare",
+    "e2ee.indicator.outsideEncryption": "Inviato in chiaro, anche se la conversazione è cifrata",
     "e2ee.error.handshakeFailed": "Impossibile configurare la cifratura.",
     "e2ee.error.noHandshakeInProgress": "Nessuno scambio di chiavi in corso.",
     "e2ee.error.versionMismatch": "{{nick}} usa una versione incompatibile della cifratura.",

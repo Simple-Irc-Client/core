@@ -594,6 +594,7 @@
     "e2ee.indicator.encrypted": "Cifrado de extremo a extremo",
     "e2ee.indicator.decrypting": "Descifrando…",
     "e2ee.indicator.failed": "No se pudo descifrar",
+    "e2ee.indicator.outsideEncryption": "Enviado sin cifrar, aunque la conversación está cifrada",
     "e2ee.error.handshakeFailed": "No se pudo configurar el cifrado.",
     "e2ee.error.noHandshakeInProgress": "No hay ningún intercambio de claves en curso.",
     "e2ee.error.versionMismatch": "{{nick}} usa una versión incompatible del cifrado.",

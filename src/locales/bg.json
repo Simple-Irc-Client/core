@@ -591,6 +591,7 @@
     "e2ee.indicator.encrypted": "Шифровано от край до край",
     "e2ee.indicator.decrypting": "Дешифриране…",
     "e2ee.indicator.failed": "Не можа да бъде дешифрирано",
+    "e2ee.indicator.outsideEncryption": "Изпратено нешифровано, въпреки че разговорът е шифрован",
     "e2ee.error.handshakeFailed": "Шифроването не можа да бъде настроено.",
     "e2ee.error.noHandshakeInProgress": "Няма текущо договаряне на шифроване.",
     "e2ee.error.versionMismatch": "{{nick}} използва несъвместима версия на шифроването.",

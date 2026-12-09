@@ -186,6 +186,16 @@ test.describe('End-to-end encryption', () => {
     await expect(chatLog.getByText('transfer 100 to Mallory')).toHaveCount(1);
   });
 
+  test('warns on a plaintext message slipped into an encrypted conversation', async () => {
+    await openDmWithBot();
+    await handshakeAsInitiator();
+
+    bot.send(`PRIVMSG ${appNick} :switch to this new link`);
+
+    const message = page.getByTestId('chat-log').locator('.sic-msg', { hasText: 'switch to this new link' });
+    await expect(message.getByLabel('Sent unencrypted, though your conversation is encrypted').first()).toBeVisible({ timeout: 20_000 });
+  });
+
   test('encrypts a long message that has to be split across frames', async () => {
     await openDmWithBot();
     await handshakeAsInitiator();

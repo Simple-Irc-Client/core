@@ -588,6 +588,7 @@
     "e2ee.indicator.encrypted": "Terenkripsi end-to-end",
     "e2ee.indicator.decrypting": "Mendekripsi…",
     "e2ee.indicator.failed": "Tidak dapat didekripsi",
+    "e2ee.indicator.outsideEncryption": "Dikirim tanpa enkripsi, padahal percakapan terenkripsi",
     "e2ee.error.handshakeFailed": "Tidak dapat menyiapkan enkripsi.",
     "e2ee.error.noHandshakeInProgress": "Tidak ada handshake enkripsi yang sedang berlangsung.",
     "e2ee.error.versionMismatch": "{{nick}} menggunakan versi enkripsi yang tidak kompatibel.",

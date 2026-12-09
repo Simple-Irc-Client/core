@@ -594,6 +594,7 @@
     "e2ee.indicator.encrypted": "Criptat end-to-end",
     "e2ee.indicator.decrypting": "Se decriptează…",
     "e2ee.indicator.failed": "Nu a putut fi decriptat",
+    "e2ee.indicator.outsideEncryption": "Trimis necriptat, deși conversația este criptată",
     "e2ee.error.handshakeFailed": "Criptarea nu a putut fi configurată.",
     "e2ee.error.noHandshakeInProgress": "Nu este în curs niciun handshake de criptare.",
     "e2ee.error.versionMismatch": "{{nick}} folosește o versiune incompatibilă de criptare.",

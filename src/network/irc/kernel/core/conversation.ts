@@ -10,6 +10,7 @@ import { isWatching } from '@features/chat/watching';
 import { getHighlightWords, isSameName } from '@features/settings/store/settings';
 import { containsHighlight } from '@shared/lib/highlight';
 import { ChannelCategory } from '@shared/types';
+import { E2eeState, getSessionState } from '@features/e2ee/store/e2ee';
 
 export interface Conversation {
   /** The window it belongs in: the channel, or the peer's nick for a DM */
@@ -31,6 +32,10 @@ export const resolveConversation = (nick: string, target: string, myNick: string
     isEcho: isOwn && isCapabilityEnabled('echo-message'),
   };
 };
+
+/** A live message from the peer of an encrypted conversation that did not come encrypted */
+export const isOutsideEncryption = (ctx: IrcContext, { window, isDirect, isOwn }: Conversation): boolean =>
+  !ctx.isHistory && isDirect && !isOwn && getSessionState(window) === E2eeState.active;
 
 export const openConversationWindow = ({ window, isDirect }: Conversation): void => {
   if (!existChannel(window)) {

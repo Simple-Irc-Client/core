@@ -1494,6 +1494,24 @@ describe('Chat tests', () => {
     });
   });
 
+  describe('Plaintext in an encrypted conversation', () => {
+    it('warns on a message the peer sent outside the encryption', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'trust me', isOutsideEncryption: true })] });
+
+      render(<Main />);
+
+      expect(screen.getAllByLabelText(i18next.t('e2ee.indicator.outsideEncryption')).length).toBeGreaterThan(0);
+    });
+
+    it('does not warn on an ordinary message', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'hello' })] });
+
+      render(<Main />);
+
+      expect(screen.queryByLabelText(i18next.t('e2ee.indicator.outsideEncryption'))).not.toBeInTheDocument();
+    });
+  });
+
   describe('Bot indicator', () => {
     it('should display bot indicator in the header when nick is a bot user', () => {
       setupMocks({

@@ -594,6 +594,7 @@
     "e2ee.indicator.encrypted": "Chiffré de bout en bout",
     "e2ee.indicator.decrypting": "Déchiffrement…",
     "e2ee.indicator.failed": "Impossible de déchiffrer",
+    "e2ee.indicator.outsideEncryption": "Envoyé en clair, alors que la conversation est chiffrée",
     "e2ee.error.handshakeFailed": "Impossible de mettre en place le chiffrement.",
     "e2ee.error.noHandshakeInProgress": "Aucune négociation de chiffrement n'est en cours.",
     "e2ee.error.versionMismatch": "{{nick}} utilise une version de chiffrement incompatible.",
