@@ -1,5 +1,5 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, waitForPersistedChannels, testTag } from '../helpers';
+import { connectViaWizard, comeBackOnline, dropConnectionWhileOffline, installWebSocketKillSwitch, waitForPersistedChannels, testTag } from '../helpers';
 
 /**
  * Event-driven reconnect, the way mobile web actually recovers.
@@ -46,11 +46,11 @@ test.describe('Mobile event-driven reconnect', () => {
   test('reconnects on the browser `online` event without a manual Connect', async ({ page }, testInfo) => {
     await setUpOnChannel(page, 'mob-rec-online', testInfo);
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     // The signal a returning mobile connection actually produces — no click.
-    await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
+    await comeBackOnline(page);
 
     // It announces the attempt rather than going silent until the next status line.
     await expect(page.getByTestId('chat-log').getByText('Reconnecting to server...').first())
@@ -67,7 +67,7 @@ test.describe('Mobile event-driven reconnect', () => {
   test('reconnects when the tab becomes visible again', async ({ page }, testInfo) => {
     await setUpOnChannel(page, 'mob-rec-visible', testInfo);
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     // document.visibilityState is 'visible' for a foregrounded Playwright page,
@@ -82,7 +82,7 @@ test.describe('Mobile event-driven reconnect', () => {
   test('a manual Connect from the disconnect banner also keeps the current view', async ({ page }, testInfo) => {
     await setUpOnChannel(page, 'mob-rec-manual', testInfo);
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole('button', { name: 'Connect' }).click();

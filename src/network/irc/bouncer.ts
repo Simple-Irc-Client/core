@@ -6,17 +6,18 @@ import { getSaslState } from '@/network/irc/sasl';
 import { getBoundBouncerNetworkId } from '@features/bouncer/store/bouncerNetworks';
 import { activateNetwork, getCurrentNick, getIsConnected, getServer } from '@features/networks/store/networks';
 import { switchToBouncerNetwork } from '@features/networks/networkLifecycle';
+import { defineSessionState } from '@/network/irc/session';
 
 /** BIND went out on this connection: a FAIL BOUNCER before registration completes is its answer */
-let bindSent = false;
+const bind = defineSessionState(() => ({ isSent: false }));
 
 /** Before CAP END: binds the connection to the network chosen on the bouncer, which needs the account logged in */
 export const sendBouncerBind = (): void => {
   const networkId = getServer()?.bouncer?.networkId;
-  if (bindSent || networkId === undefined || !isCapabilityEnabled('soju.im/bouncer-networks') || getSaslState() !== 'success') {
+  if (bind().isSent || networkId === undefined || !isCapabilityEnabled('soju.im/bouncer-networks') || getSaslState() !== 'success') {
     return;
   }
-  bindSent = true;
+  bind().isSent = true;
   ircSendRawMessage(`BOUNCER BIND ${networkId}`);
 };
 
@@ -27,7 +28,7 @@ export const isBouncerControlConnection = (): boolean =>
 /** FAIL BOUNCER: a refused BIND never completes registration; the bouncer's own connection lets the user choose again */
 export const onBouncerFailed = (): void => {
   const server = getServer();
-  if (!bindSent || getIsConnected() || server?.bouncer === undefined) {
+  if (!bind().isSent || getIsConnected() || server?.bouncer === undefined) {
     return;
   }
   ircDisconnect();
@@ -45,8 +46,4 @@ export const connectToBouncerNetwork = (networkId: string): void => {
   // The bouncer brings back the new network's channels as it binds
   switchToBouncerNetwork({ ...server, bouncer: { ...server.bouncer, networkId } });
   void ircReconnect({ announce: false });
-};
-
-export const clearBouncerBind = (): void => {
-  bindSent = false;
 };

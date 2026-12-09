@@ -3,6 +3,7 @@ import { useActiveSession } from '@features/networks/store/networks';
 import { ircSendList, on, off, isConnected, startReachabilityWatch, stopReachabilityWatch } from '@/network/irc/network';
 import { type IrcEvent, Kernel } from '@/network/irc/kernel';
 import { startPresenceWatch, stopPresenceWatch } from '@/network/irc/preAway';
+import { startNewMessagesWatch, stopNewMessagesWatch } from '@features/chat/newMessages';
 import * as Sentry from '@sentry/react';
 import { redactSensitiveIrc } from '@shared/lib/utils';
 
@@ -28,11 +29,13 @@ export const Network = () => {
 
     startReachabilityWatch();
     startPresenceWatch();
+    startNewMessagesWatch();
 
     return () => {
       off('sic-irc-event', onIrcEvent);
       stopReachabilityWatch();
       stopPresenceWatch();
+      stopNewMessagesWatch();
     };
   }, []);
 

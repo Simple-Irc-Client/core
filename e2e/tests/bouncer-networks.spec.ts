@@ -80,6 +80,22 @@ test.afterEach(() => {
   legacyBot?.disconnect();
 });
 
+/** The lines the page sends on each connection to the bouncer, in the order the connections open */
+const recordLinesSentToBouncer = (): string[][] => {
+  const connections: string[][] = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== String(SOJU_WSS_PORT)) {
+      return;
+    }
+    const lines: string[] = [];
+    connections.push(lines);
+    socket.on('framesent', ({ payload }) => lines.push(...String(payload).split(/\r?\n/).filter(Boolean)));
+  });
+  return connections;
+};
+
+const isListRequest = (line: string): boolean => /(^| )LIST$/.test(line);
+
 const joinFrom = async (ircBot: IrcClient): Promise<void> => {
   // ngircd sends the channel as a trailing parameter
   const joined = ircBot.waitForLine((line) => line.includes(`:${nick}!`) && (line.includes(`JOIN ${channel}`) || line.includes(`JOIN :${channel}`)));
@@ -111,6 +127,22 @@ test.describe('Bouncer networks', () => {
 
     // The bouncer's connection to ergo is the one in the channel
     await joinFrom(bot);
+  });
+
+  test('the channel list is asked for on the chosen network, not on the bouncer\'s own connection', async () => {
+    const connections = recordLinesSentToBouncer();
+    await wizardToBouncer();
+    await page.getByLabel('Username').fill(account);
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: /ergo-net/ }).click({ timeout: 20_000 });
+
+    await page.getByText('Select a irc channel').waitFor({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: new RegExp(`^${channel}`) })).toBeVisible({ timeout: 15_000 });
+
+    const [controlConnection = [], networkConnection = []] = connections;
+    expect(controlConnection.filter(isListRequest)).toHaveLength(0);
+    expect(networkConnection.filter(isListRequest)).toHaveLength(1);
   });
 
   test('after a reload the app logs in again and returns to the same network', async () => {

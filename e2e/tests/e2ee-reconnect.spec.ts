@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, testTag } from '../helpers';
-import { CTCP, ctcpBody, E2eePeer } from '../e2ee-peer';
+import { connectViaWizard, dropConnectionWhileOffline, installWebSocketKillSwitch, testTag } from '../helpers';
+import { CTCP, ctcpBody } from '../ctcp';
+import { E2eePeer, handshakeKeys } from '../e2ee-peer';
 import { skipWithoutIrcv3, testServer } from '../test-server';
 
 /**
@@ -60,15 +61,15 @@ const handshakeWithBotAsInitiator = async (): Promise<void> => {
   const acceptLine = await waitForCapturedLine(capture, 'SIC-E2EE ACCEPT');
   capture.stop();
 
-  const match = /^SIC-E2EE ACCEPT 1 (\S+) (\S+)$/.exec(ctcpBody(acceptLine) ?? '');
-  expect(match, 'the ACCEPT frame should be well formed').not.toBeNull();
-  await peer.completeHandshake('initiator', match?.[1] ?? '', match?.[2] ?? '');
+  const accept = handshakeKeys('ACCEPT', ctcpBody(acceptLine));
+  expect(accept, 'the ACCEPT frame should be well formed').not.toBeNull();
+  await peer.completeHandshake('initiator', accept?.identityKeyB64 ?? '', accept?.ephemeralKeyB64 ?? '');
 
   await expect(page.getByTestId('e2ee-status-button')).toHaveAttribute('aria-label', /Encrypted/, { timeout: 10_000 });
 };
 
 const dropAndWait = async (): Promise<void> => {
-  await dropConnection(page);
+  await dropConnectionWhileOffline(page);
   await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 };
 
@@ -114,13 +115,12 @@ test.describe('E2EE resume on reconnect', () => {
     // No "Encrypt again" click — MONITOR sees the bot online, resume fires the OFFER.
     const offerLine = await waitForCapturedLine(capture, 'SIC-E2EE OFFER');
     expect(offerLine).toContain(`PRIVMSG ${botNick}`);
-    expect(ctcpBody(offerLine), 'the re-OFFER must be a well-formed handshake frame')
-      .toMatch(/^SIC-E2EE OFFER 1 \S+ \S+$/);
+    const offer = handshakeKeys('OFFER', ctcpBody(offerLine));
+    expect(offer, 'the re-OFFER must be a well-formed handshake frame').not.toBeNull();
 
     // And the app is driving a real handshake: answering the OFFER re-establishes the lock.
-    const match = /^SIC-E2EE OFFER 1 (\S+) (\S+)$/.exec(ctcpBody(offerLine) ?? '');
     await peer.newHandshake();
-    await peer.completeHandshake('responder', match?.[1] ?? '', match?.[2] ?? '');
+    await peer.completeHandshake('responder', offer?.identityKeyB64 ?? '', offer?.ephemeralKeyB64 ?? '');
     bot.send(`NOTICE ${APP_NICK} :${CTCP}${peer.acceptFrame()}${CTCP}`);
     capture.stop();
 
@@ -180,11 +180,11 @@ test.describe('E2EE resume on reconnect', () => {
     // nick with a *different* identity key — a reinstall, or an interception.
     const offerLine = await waitForCapturedLine(capture, 'SIC-E2EE OFFER');
     capture.stop();
-    const match = /^SIC-E2EE OFFER 1 (\S+) (\S+)$/.exec(ctcpBody(offerLine) ?? '');
+    const offer = handshakeKeys('OFFER', ctcpBody(offerLine));
 
     const impostor = new E2eePeer();
     await impostor.init();
-    await impostor.completeHandshake('responder', match?.[1] ?? '', match?.[2] ?? '');
+    await impostor.completeHandshake('responder', offer?.identityKeyB64 ?? '', offer?.ephemeralKeyB64 ?? '');
     bot.send(`NOTICE ${APP_NICK} :${CTCP}${impostor.acceptFrame()}${CTCP}`);
 
     // The pin backstop fires: the user is told, and the session does NOT come up.

@@ -324,6 +324,12 @@ export const setNetworkName = (name: string | undefined): void => {
   updateActiveSession({ networkName: name });
 };
 
+/** The network's own name (NETWORK from 005), else the name of the server entry it was reached through */
+export const getNetworkName = (): string | undefined => {
+  const { networkName, server } = getActiveSession();
+  return networkName ?? server?.network;
+};
+
 export const setLagMs = (lagMs: number | undefined): void => {
   updateActiveSession({ lagMs });
 };

@@ -99,6 +99,7 @@ describe('Channels', () => {
       selector({
         finished: isChannelListLoadingFinished,
         channels: channelsList,
+        refusal: undefined,
         alisMode: false,
         listDeprecated: false,
       })
@@ -807,6 +808,7 @@ describe('Channels', () => {
         selector({
           finished: false,
           channels: [],
+          refusal: undefined,
           alisMode: false,
           listDeprecated: false,
         })

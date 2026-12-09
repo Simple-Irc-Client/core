@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { markCapabilitiesAcknowledged } from '../capabilities';
 import * as networkFile from '../network';
 import { announcePresence, sendPreAway, startPresenceWatch, stopPresenceWatch } from '../preAway';
 import * as networksStore from '@features/networks/store/networks';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('preAway', () => {
   let send: ReturnType<typeof vi.spyOn>;
@@ -20,7 +21,7 @@ describe('preAway', () => {
     send = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => true);
 
     // Starts every test from a connection registered in view
-    resetCapabilityState();
+    endIrcSession();
     sendPreAway();
     markCapabilitiesAcknowledged(['draft/pre-away']);
   });
@@ -52,7 +53,7 @@ describe('preAway', () => {
     });
 
     it('leaves it to a server without pre-away', () => {
-      resetCapabilityState();
+      endIrcSession();
       visibility = 'hidden';
 
       sendPreAway();

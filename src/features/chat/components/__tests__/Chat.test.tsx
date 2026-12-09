@@ -10,13 +10,14 @@ import * as chatHistoryFile from '@/network/irc/chatHistory';
 import { MessageCategory, type Message, type User } from '@shared/types';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { clearAllReplies, getReplyTo } from '@features/replies/store/replyTo';
 import { useGoToMessageStore } from '@features/chat/store/goToMessage';
 import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
 import { useUsersStore } from '@features/users/store/users';
 import * as network from '@/network/irc/network';
 import { setTestSlice, mockStoreState } from '@/test/networks';
+import { endIrcSession } from '@/network/irc/session';
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -98,6 +99,7 @@ describe('Chat tests', () => {
     density?: settingsStore.Density;
     timeFormat?: settingsStore.TimeFormat;
     showSeconds?: boolean;
+    newMessagesFrom?: string;
   } = {}) => {
     const {
       currentChannelName = '#test',
@@ -120,7 +122,7 @@ describe('Chat tests', () => {
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (selector: any) => selector({ messages })
+      (selector: any) => selector({ messages, newMessagesFrom: overrides.newMessagesFrom })
     );
   };
 
@@ -369,10 +371,9 @@ describe('Chat tests', () => {
       });
 
       render(<Main />);
+      fireEvent.load(screen.getByAltText('ImageUser'));
 
-      const img = screen.getByRole('img');
-      expect(img).toHaveAttribute('src', 'https://example.com/avatar.png');
-      expect(img).toHaveAttribute('alt', 'ImageUser');
+      expect(screen.getByRole('img')).toHaveAttribute('src', 'https://example.com/avatar.png');
     });
 
     it('should display fallback letter when avatar fails to load', () => {
@@ -388,12 +389,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenAvatar'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();
@@ -647,9 +643,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/bot.png');
-        expect(avatar).toHaveAttribute('alt', 'Pomocnik');
+        expect(screen.getByAltText('Pomocnik')).toHaveAttribute('src', 'https://example.com/bot.png');
       });
 
       it('should show avatar fallback letter for notice messages without avatar', () => {
@@ -751,9 +745,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/avatar.png');
-        expect(avatar).toHaveAttribute('alt', 'ActionUser');
+        expect(screen.getByAltText('ActionUser')).toHaveAttribute('src', 'https://example.com/avatar.png');
       });
 
       it('should show nick for /me messages', () => {
@@ -925,7 +917,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatarContainer = screen.getByRole('img').parentElement;
+        const avatarContainer = screen.getByAltText('ActionUser').parentElement;
         expect(avatarContainer).not.toBeNull();
         if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
@@ -1070,7 +1062,7 @@ describe('Chat tests', () => {
 
       // The superset DOM keeps the avatar/header in grouped messages so custom
       // themes can opt out of grouping purely via CSS
-      expect(screen.getAllByRole('img')).toHaveLength(2);
+      expect(screen.getAllByAltText('User1')).toHaveLength(2);
     });
   });
 
@@ -1143,7 +1135,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      const avatarContainer = screen.getByRole('img').parentElement;
+      const avatarContainer = screen.getByAltText('AvatarUser').parentElement;
       expect(avatarContainer).not.toBeNull();
       if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
@@ -1500,6 +1492,24 @@ describe('Chat tests', () => {
 
       const checkIcon = container.querySelector('svg.lucide-check-check');
       expect(checkIcon).toHaveClass('h-3', 'w-3', 'inline-block', 'ml-1');
+    });
+  });
+
+  describe('Plaintext in an encrypted conversation', () => {
+    it('warns on a message the peer sent outside the encryption', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'trust me', isOutsideEncryption: true })] });
+
+      render(<Main />);
+
+      expect(screen.getAllByLabelText(i18next.t('e2ee.indicator.outsideEncryption')).length).toBeGreaterThan(0);
+    });
+
+    it('does not warn on an ordinary message', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'hello' })] });
+
+      render(<Main />);
+
+      expect(screen.queryByLabelText(i18next.t('e2ee.indicator.outsideEncryption'))).not.toBeInTheDocument();
     });
   });
 
@@ -2094,7 +2104,7 @@ describe('Chat tests', () => {
     });
 
     afterEach(() => {
-      resetCapabilityState();
+      endIrcSession();
     });
 
     it('offers to react to a message the server gave a msgid', () => {
@@ -2152,7 +2162,7 @@ describe('Chat tests', () => {
     });
 
     afterEach(() => {
-      resetCapabilityState();
+      endIrcSession();
       setTestSlice(useUsersStore, { users: [] });
     });
 
@@ -2211,7 +2221,7 @@ describe('Chat tests', () => {
       ['in Status', [], { messages: [{ ...ownMessage, target: STATUS_CHANNEL }], currentChannelName: STATUS_CHANNEL }],
     ])('does not offer to delete %s', (_case, flags, mocks, withoutCapability = false) => {
       if (withoutCapability) {
-        resetCapabilityState();
+        endIrcSession();
       }
       asMember(flags);
       setupMocks(mocks);
@@ -2493,6 +2503,70 @@ describe('Chat tests', () => {
       expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
       expect(container.querySelector('[data-shown]')).not.toBeInTheDocument();
       expect(useGoToMessageStore.getState().sought).toBeUndefined();
+    });
+  });
+
+  describe('New messages line', () => {
+    const unreadChat = [
+      createMessage({ id: 'seen', message: 'Already read', nick: createUserNick({ nick: 'User1' }) }),
+      createMessage({ id: 'unseen', message: 'Not read yet', nick: createUserNick({ nick: 'User1' }), time: '2024-01-01T12:01:00Z' }),
+    ];
+    const getLine = (container: HTMLElement) => container.querySelector<HTMLElement>('.sic-new-messages-line');
+    const placeLine = (container: HTMLElement, lineTop: number): void => {
+      vi.spyOn(getLog(container), 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { top: this.classList.contains('sic-new-messages-line') ? lineTop : 0 } as DOMRect;
+      });
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should show the line right above the first message not read yet, with its header', () => {
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+
+      const { container } = render(<Main />);
+
+      const row = container.querySelector('[data-message-id="unseen"]');
+      expect(getLine(container)?.parentElement).toBe(row);
+      expect(getLine(container)?.textContent).toBe(i18next.t('main.chat.newMessages'));
+      expect(row?.querySelector('.sic-msg')?.getAttribute('data-grouped')).not.toBe('true');
+    });
+
+    it('should show no line when every message was read', () => {
+      setupMocks({ messages: unreadChat });
+
+      const { container } = render(<Main />);
+
+      expect(getLine(container)).toBeNull();
+    });
+
+    it('should open at the line when the new messages fill more than the screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, -500);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+      expect(scrollIntoView.mock.contexts[0]).toBe(getLine(container));
+    });
+
+    it('should stay at the newest messages when the line is on screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, 100);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).not.toHaveBeenCalled();
     });
   });
 

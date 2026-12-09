@@ -1,10 +1,35 @@
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
-import { ircSendAlisListRequest } from '@/network/irc/network';
-import { getAlisMode, getListDeprecated, setAddChannelToList, setAlisMode, setChannelListClear, setChannelListFinished, getChannelListCount } from '@features/channels/store/channelList';
+import { isBouncerControlConnection } from '@/network/irc/bouncer';
+import { ircSendAlisListRequest, ircSendList } from '@/network/irc/network';
+import { defineSessionState } from '@/network/irc/session';
+import { showNumericReply, translateKnownText } from '@/network/irc/kernel/unhandled';
+import {
+  getAlisMode,
+  getChannelListCount,
+  getListDeprecated,
+  setAddChannelToList,
+  setAlisMode,
+  setChannelListClear,
+  setChannelListFinished,
+  setChannelListRefused,
+} from '@features/channels/store/channelList';
 
+const RPL_TRYAGAIN = '263';
 const RPL_LISTSTART = '321';
 const RPL_LIST = '322';
 const RPL_ENDOFLIST = '323';
+const ERR_UNKNOWNERROR = '400';
+
+const channelList = defineSessionState(() => ({ isRequested: false }));
+
+/** Once per connection, at the end of the registration burst: by then ISUPPORT tells the bouncer's own connection, which has no channels */
+export const requestChannelListOnRegistration = (): void => {
+  if (channelList().isRequested || isBouncerControlConnection()) {
+    return;
+  }
+  channelList().isRequested = true;
+  ircSendList();
+};
 
 // :insomnia.pirc.pl 321 dsfdsfdsfsdfdsfsdfaas Channel :Users  Name
 export const onRaw321 = (): void => {
@@ -41,7 +66,20 @@ export const onRaw323 = (): void => {
   setChannelListFinished(true);
 };
 
+// :uranium.libera.chat 263 mynick LIST :This command could not be completed because it has been used recently, and is rate-limited.
+// :bouncer 400 * LIST :Cannot interact with channels and users on the bouncer connection. Did you mean to use a specific network?
+// Answers whichever command was refused: only a refused LIST ends the wait for the channel list
+export const onCommandRefused = (ctx: IrcContext): void => {
+  const [, command] = ctx.line;
+  if (command?.toUpperCase() === 'LIST') {
+    setChannelListRefused(translateKnownText(ctx.command, ctx.paramsAndText().text));
+  }
+  showNumericReply(ctx);
+};
+
 export const handlers: IrcHandlers = {
+  [RPL_TRYAGAIN]: onCommandRefused,
+  [ERR_UNKNOWNERROR]: onCommandRefused,
   [RPL_LISTSTART]: onRaw321,
   [RPL_LIST]: onRaw322,
   [RPL_ENDOFLIST]: onRaw323,

@@ -9,6 +9,7 @@ vi.mock('idb-keyval', () => ({
 }));
 
 const WRITE_DEBOUNCE_MS = 2000;
+const MAX_WRITE_DELAY_MS = 10_000;
 
 interface TestState {
   value: string;
@@ -97,11 +98,11 @@ describe('idbStorage', () => {
       await expect(storage.load('Net')).resolves.toBeUndefined();
     });
 
-    it('should return nothing when IndexedDB is unavailable', async () => {
+    it('should reject when what is saved cannot be read, so it is not taken for nothing saved', async () => {
       vi.mocked(get).mockRejectedValue(new Error('private browsing'));
       const storage = createStorage();
 
-      await expect(storage.load('Net')).resolves.toBeUndefined();
+      await expect(storage.load('Net')).rejects.toThrow('private browsing');
     });
   });
 
@@ -149,12 +150,26 @@ describe('idbStorage', () => {
       expect(encoded).toBe(1);
     });
 
-    it('should keep working when the write fails', async () => {
+    it('should warn and keep working when the write fails', async () => {
       vi.mocked(set).mockRejectedValue(new Error('quota exceeded'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const storage = createStorage();
 
       storage.save('Net', { state: { value: 'a' }, version: 2 });
       await expect(vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS)).resolves.not.toThrow();
+
+      expect(warn).toHaveBeenCalledWith('Failed to persist state:', expect.any(Error));
+    });
+
+    it('should still write every MAX_WRITE_DELAY_MS while changes never pause for the debounce', async () => {
+      const storage = createStorage();
+
+      for (let elapsed = 0; elapsed < MAX_WRITE_DELAY_MS; elapsed += WRITE_DEBOUNCE_MS / 2) {
+        storage.save('Net', { state: { value: String(elapsed) }, version: 2 });
+        await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS / 2);
+      }
+
+      expect(vi.mocked(set)).toHaveBeenCalledOnce();
     });
 
     it('should skip a value that cannot be serialized', async () => {
@@ -188,7 +203,7 @@ describe('idbStorage', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     };
 
-    it('should write a queued snapshot when the page is hidden', () => {
+    it('should write a queued snapshot when the page is hidden', async () => {
       const storage = createStorage();
 
       storage.save('Net', { state: { value: 'a' }, version: 2 });
@@ -207,7 +222,7 @@ describe('idbStorage', () => {
       expect(vi.mocked(set)).toHaveBeenCalledTimes(1);
     });
 
-    it('should ignore the page becoming visible', () => {
+    it('should ignore the page becoming visible', async () => {
       const storage = createStorage();
 
       storage.save('Net', { state: { value: 'a' }, version: 2 });
@@ -224,7 +239,7 @@ describe('idbStorage', () => {
       expect(vi.mocked(set)).not.toHaveBeenCalled();
     });
 
-    it('should write a queued snapshot on pagehide', () => {
+    it('should write a queued snapshot on pagehide', async () => {
       const storage = createStorage();
 
       storage.save('Net', { state: { value: 'a' }, version: 2 });
@@ -278,11 +293,13 @@ describe('idbStorage', () => {
       expect(vi.mocked(set)).not.toHaveBeenCalled();
     });
 
-    it('should keep working when the delete fails', async () => {
+    it('should warn and keep working when the delete fails', async () => {
       vi.mocked(del).mockRejectedValue(new Error('private browsing'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const storage = createStorage();
 
       await expect(storage.removeKey('sic-channels:Net')).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith('Failed to remove persisted state:', expect.any(Error));
     });
   });
 });

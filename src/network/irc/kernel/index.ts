@@ -1,8 +1,6 @@
 import { DEBUG_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
 import { addToBatch, BATCH_TYPES, getBatch, getMessageBatchId } from '@/network/irc/batch';
-import { clearBouncerBind } from '@/network/irc/bouncer';
-import { clearHistoryRequests } from '@/network/irc/chatHistory';
 import { parseIrcRawMessage } from '@/network/irc/helpers';
 import { IrcContext } from '@/network/irc/kernel/context';
 import { GATEWAY_SEQ_TAG, isAwaitingGatewayResume, noteGatewaySeq } from '@/network/irc/gatewaySession';
@@ -10,8 +8,8 @@ import { handleConnect, handleDisconnected, handleError, handleGatewayHello } fr
 import { ircHandlers } from '@/network/irc/kernel/registry';
 import { onUnhandledNumeric } from '@/network/irc/kernel/unhandled';
 import { takeLabel } from '@/network/irc/labels';
-import { onConnectionTornDown, resetInactivityTimeout } from '@/network/irc/network';
-import { clearReadMarkers } from '@/network/irc/readMarkers';
+import { resetInactivityTimeout } from '@/network/irc/network';
+import { onIrcSessionEnded } from '@/network/irc/session';
 import { clearBouncerNetworks } from '@features/bouncer/store/bouncerNetworks';
 import { setAddMessage } from '@features/channels/store/channels';
 import { clearIncomingState } from '@features/e2ee/incoming';
@@ -26,14 +24,11 @@ export interface IrcEvent {
   line?: string;
 }
 
-// Self-initiated teardowns never reach handleDisconnected, so per-connection state is cleared here too
-onConnectionTornDown(() => {
+// What features keep about the IRC session, forgotten with it
+onIrcSessionEnded(() => {
   endAllSessions();
   clearIncomingState();
   clearMonitorList();
-  clearReadMarkers();
-  clearHistoryRequests();
-  clearBouncerBind();
   clearBouncerNetworks();
 });
 

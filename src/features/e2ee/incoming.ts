@@ -1,5 +1,5 @@
 /**
- * SIC-E2EE v1 receive path, called from Kernel.handleCtcp. A placeholder is appended synchronously in
+ * SIC-E2EE receive path, called from Kernel.handleCtcp. A placeholder is appended synchronously in
  * arrival order and patched once WebCrypto resolves, so concurrent decryptions can't reorder messages.
  */
 
@@ -19,6 +19,7 @@ import {
 import { getUser } from '@/features/users/store/users';
 import { notifyHighlight } from '@/runtime/notifications';
 import { plainText } from '@features/chat/spoilers';
+import { isWatching } from '@features/chat/watching';
 import { subscribeDmPresence } from '@/features/dmPresence/dmPresence';
 import { playHighlightSound } from '@/features/sounds/sounds';
 import { ChannelCategory, MessageCategory } from '@shared/types';
@@ -27,7 +28,7 @@ import { BodyKind, parseCtcpFrame, type E2eeFrame } from './protocol';
 import { createThrottle } from './rateLimit';
 import { acceptCipherChunk, acceptIncomingOffer, decryptSealed, endSession, handleHandshakeFrame, sendReset } from './session';
 import { E2eeState, getSessionKey, getSessionState } from './store/e2ee';
-import { getCurrentChannelName, getCurrentNick, isSameName } from '@features/networks/store/networks';
+import { getCurrentNick, isSameName } from '@features/networks/store/networks';
 
 /** One inbound OFFER per peer per second: no legitimate pattern is faster. */
 const offers = createThrottle(1_000);
@@ -84,7 +85,7 @@ const announceStateChange = (nick: string, before: E2eeState, after: E2eeState):
   // Needs unread treatment like a plain message, or the request stays invisible
   if (after === E2eeState.incoming) {
     addInfoMessage(nick, i18next.t('e2ee.info.incomingOffer', { nick }), MessageColor.notice);
-    if (!isSameName(nick, getCurrentChannelName())) {
+    if (!isWatching(nick)) {
       setIncreaseUnreadMessages(nick);
       setHasMention(nick);
     }
@@ -118,7 +119,6 @@ const handleHandshake = (nick: string, frame: E2eeFrame, source: 'privmsg' | 'no
 const renderDecrypted = (nick: string, messageId: string, time: string, sealed: string): void => {
   // A DM's window is named after the peer
   const window = nick;
-  const currentChannelName = getCurrentChannelName();
 
   ensureWindow(window);
   setTyping(window, nick, 'done');
@@ -135,7 +135,7 @@ const renderDecrypted = (nick: string, messageId: string, time: string, sealed: 
     e2ee: 'decrypting',
   });
 
-  if (!isSameName(window, currentChannelName)) {
+  if (!isWatching(window)) {
     setIncreaseUnreadMessages(window);
     setHasMention(window);
   }

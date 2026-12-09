@@ -1,15 +1,20 @@
 import { type Server } from './servers';
 import { parseServer } from './helpers';
+import { formatHostPort } from './hostPort';
 import { encryptString, decryptString, isEncryptionAvailable } from '@/network/encryption';
 
 let directSocket: WebSocket | null = null;
 let isDirectConnectingFlag = false;
+let invalidUrlFailureTimer: ReturnType<typeof setTimeout> | undefined;
 
 let useEncryption = false;
 
-// Sequential, so async decryption can't reorder lines
-let messageQueue: string[] = [];
-let isProcessingQueue = false;
+// A socket's messages and its close are delivered one by one, so async decryption can't reorder them
+type Incoming = { kind: 'message'; data: string } | { kind: 'close' };
+let incoming: Incoming[] = [];
+let isDelivering = false;
+// Moves on whenever the socket is replaced or disconnected, so what is still being delivered for it is dropped
+let socketGeneration = 0;
 
 let eventCallback: ((eventName: string, data: unknown) => void) | null = null;
 
@@ -27,45 +32,55 @@ const triggerDirectEvent = (eventName: string, data: unknown): void => {
   }
 };
 
-const processMessageQueue = async (): Promise<void> => {
-  if (isProcessingQueue) { return; }
-  isProcessingQueue = true;
+const receive = (item: Incoming): void => {
+  incoming.push(item);
+  void deliverIncoming();
+};
 
-  while (messageQueue.length > 0) {
-    let data = messageQueue.shift() as string;
+const deliverIncoming = async (): Promise<void> => {
+  if (isDelivering) { return; }
+  isDelivering = true;
+  const generation = socketGeneration;
 
-    if (useEncryption && isEncryptionAvailable()) {
-      try {
-        data = await decryptString(data);
-      } catch (err) {
-        console.error('Failed to decrypt WebSocket message:', err);
-        continue;
-      }
+  while (incoming.length > 0) {
+    const item = incoming.shift() as Incoming;
+    if (item.kind === 'close') {
+      triggerDirectEvent('sic-irc-event', { type: 'close' });
+      continue;
     }
+
+    let data: string | undefined = item.data;
+    if (useEncryption && isEncryptionAvailable()) {
+      data = await decrypt(data);
+      // Superseded meanwhile: its successor has its own delivery
+      if (generation !== socketGeneration) { return; }
+    }
+    if (data === undefined) { continue; }
 
     const lines = data.split(/\r?\n/).filter((line) => line.length > 0);
     for (const line of lines) {
       handleIrcMessage(line);
+      // The kernel may have disconnected on this line (e.g. for the STS upgrade)
+      if (generation !== socketGeneration) { return; }
     }
   }
 
-  isProcessingQueue = false;
+  isDelivering = false;
 };
 
-export const initDirectWebSocket = (server: Server): void => {
-  // Handlers removed first so a stale onclose can't null the new socket
-  if (directSocket) {
-    directSocket.onclose = null;
-    directSocket.onerror = null;
-    directSocket.onmessage = null;
-    directSocket.onopen = null;
-    directSocket.close();
-    directSocket = null;
+/** undefined when the message can't be decrypted; it is skipped. */
+const decrypt = async (data: string): Promise<string | undefined> => {
+  try {
+    return await decryptString(data);
+  } catch (err) {
+    console.error('Failed to decrypt WebSocket message:', err);
+    return undefined;
   }
+};
 
-  if (isDirectConnectingFlag) {
-    throw new Error('Direct WebSocket connection already in progress');
-  }
+/** Supersedes any previous socket, even one still connecting. */
+export const initDirectWebSocket = (server: Server): void => {
+  closeDirectSocket();
 
   isDirectConnectingFlag = true;
 
@@ -80,13 +95,18 @@ export const initDirectWebSocket = (server: Server): void => {
     wsUrl = server.websocketUrl;
   } else {
     const protocol = server.tls ? 'wss:' : 'ws:';
-    wsUrl = `${protocol}//${parsedServer.host}:${parsedServer.port}`;
+    wsUrl = `${protocol}//${formatHostPort(parsedServer.host, parsedServer.port)}`;
   }
 
   if (import.meta.env.DEV) {
     console.log('Direct WebSocket: connecting to', wsUrl);
   }
-  directSocket = new WebSocket(wsUrl);
+  try {
+    directSocket = new WebSocket(wsUrl);
+  } catch (error) {
+    reportInvalidUrl(error);
+    return;
+  }
 
   directSocket.onopen = () => {
     isDirectConnectingFlag = false;
@@ -99,8 +119,7 @@ export const initDirectWebSocket = (server: Server): void => {
   };
 
   directSocket.onmessage = (event) => {
-    messageQueue.push(event.data as string);
-    void processMessageQueue();
+    receive({ kind: 'message', data: event.data as string });
   };
 
   directSocket.onerror = (error) => {
@@ -117,9 +136,20 @@ export const initDirectWebSocket = (server: Server): void => {
     if (import.meta.env.DEV) {
       console.log('Direct WebSocket disconnected');
     }
-    triggerDirectEvent('sic-irc-event', { type: 'close' });
     directSocket = null;
+    receive({ kind: 'close' });
   };
+};
+
+// On a later task, as a socket reports its own failure, so the caller finishes setting up before the close reaches it
+const reportInvalidUrl = (error: unknown): void => {
+  isDirectConnectingFlag = false;
+  const message = error instanceof Error ? error.message : String(error);
+  invalidUrlFailureTimer = setTimeout(() => {
+    invalidUrlFailureTimer = undefined;
+    triggerDirectEvent('sic-irc-event', { type: 'error', line: message });
+    triggerDirectEvent('sic-irc-event', { type: 'close' });
+  }, 0);
 };
 
 const handleIrcMessage = (line: string): void => {
@@ -152,8 +182,15 @@ export const isDirectConnecting = (): boolean => {
 };
 
 export const disconnectDirect = (): void => {
+  closeDirectSocket();
+  useEncryption = false;
+};
+
+const closeDirectSocket = (): void => {
+  clearTimeout(invalidUrlFailureTimer);
+  invalidUrlFailureTimer = undefined;
   if (directSocket) {
-    // No stale close/error events mid-reconnect
+    // Handlers removed first so the old socket's late close/error events can't touch its successor
     directSocket.onclose = null;
     directSocket.onerror = null;
     directSocket.onmessage = null;
@@ -162,7 +199,7 @@ export const disconnectDirect = (): void => {
     directSocket = null;
   }
   isDirectConnectingFlag = false;
-  useEncryption = false;
-  messageQueue = [];
-  isProcessingQueue = false;
+  socketGeneration += 1;
+  incoming = [];
+  isDelivering = false;
 };

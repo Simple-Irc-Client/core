@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type BatchState } from '../batch';
-import { addAvailableCapabilities, markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { addAvailableCapabilities, markCapabilitiesAcknowledged } from '../capabilities';
 import { buildPrivmsgs, combineMultiline, getMultilineLimits, privmsgTextBudget, splitLine } from '../multiline';
 import * as networksStore from '@features/networks/store/networks';
 import { type ParsedIrcRawMessage } from '@shared/types';
+import { endIrcSession } from '@/network/irc/session';
 
 const enableMultiline = (value: string): void => {
   addAvailableCapabilities({ batch: '', 'draft/multiline': value });
@@ -31,7 +32,7 @@ const batch = (messages: ParsedIrcRawMessage[], tags: Record<string, string> = {
 
 describe('multiline', () => {
   beforeEach(() => {
-    resetCapabilityState();
+    endIrcSession();
     vi.spyOn(networksStore, 'getLineLenLimit').mockReturnValue(0);
   });
 
@@ -207,7 +208,7 @@ describe('multiline', () => {
     });
 
     it('should use a new batch past max-lines, with the tags on the first only', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=4096,max-lines=2');
 
       const messages = buildPrivmsgs('me', '#chan', '1\n2\n3\n4\n5', '@+draft/reply=abc');
@@ -218,7 +219,7 @@ describe('multiline', () => {
     });
 
     it('should use a new batch past max-bytes, counting the line breaks', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=7');
 
       // "aaa\nbbb" is 7 bytes; one more line break would make 8
@@ -226,14 +227,14 @@ describe('multiline', () => {
     });
 
     it('should split lines to fit max-bytes when it is below the line budget', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=4');
 
       expect(buildPrivmsgs('me', '#chan', 'abcdefgh').map((message) => message.text)).toEqual(['abcd', 'efgh']);
     });
 
     it('should start a batch cut off mid-line on a line of its own', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=4096,max-lines=2');
       const budget = privmsgTextBudget('me', '#chan');
       const long = 'x'.repeat(budget * 2 + 1);
@@ -246,14 +247,14 @@ describe('multiline', () => {
     });
 
     it('should not leave a batch of blank lines between two batches', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=4096,max-lines=2');
 
       expect(buildPrivmsgs('me', '#chan', 'a\nb\n\n\nc').map((message) => message.text)).toEqual(['a\nb', 'c']);
     });
 
     it('should use a new reference for each batch', () => {
-      resetCapabilityState();
+      endIrcSession();
       enableMultiline('max-bytes=4096,max-lines=2');
 
       const [first, second] = buildPrivmsgs('me', '#chan', '1\n2\n3\n4');

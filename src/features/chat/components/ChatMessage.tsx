@@ -107,6 +107,7 @@ const ChatMessage = ({ message, grouped, isDebug, fontSizeClass, canReact, onAdd
       {withEcho && message.echoed && <EchoedIndicator />}
       {/* In every slot (unlike the echo tick): single-line themes only show the inline time */}
       {message.e2ee && <E2eeIndicator state={message.e2ee} />}
+      {message.isOutsideEncryption && <E2eeIndicator state="outsideEncryption" />}
     </span>
   );
 
@@ -131,7 +132,7 @@ const ChatMessage = ({ message, grouped, isDebug, fontSizeClass, canReact, onAdd
           <Avatar
             src={avatar}
             alt={displayNick}
-            fallbackLetter={displayNick.substring(0, 1)}
+            fallback={displayNick.substring(0, 1)}
             className="sic-msg-avatar h-10 w-10 cursor-pointer"
             onContextMenu={handleNickContextMenu}
           />

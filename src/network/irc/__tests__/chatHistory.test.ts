@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { maxViewedMessages } from '@/config/config';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { markCapabilitiesAcknowledged } from '../capabilities';
 import * as networkFile from '../network';
-import { clearHistoryRequests, onHistoryBatch, onHistoryFailed, pendingHistoryAnchor, requestLatestHistory, requestOlderHistory } from '../chatHistory';
+import { onHistoryBatch, onHistoryFailed, pendingHistoryAnchor, requestLatestHistory, requestOlderHistory } from '../chatHistory';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networksStore from '@features/networks/store/networks';
 import { ChannelCategory, type Message, MessageCategory } from '@shared/types';
+import { endIrcSession } from '@/network/irc/session';
 
 const at = (minute: number): string => `2026-10-22T10:${String(minute).padStart(2, '0')}:00.000Z`;
 const ms = (minute: number): number => Date.parse(at(minute));
@@ -28,8 +29,7 @@ describe('chatHistory', () => {
   let messages: Message[];
 
   beforeEach(() => {
-    clearHistoryRequests();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['draft/chathistory']);
     messages = [];
     send = vi.spyOn(networkFile, 'ircRequestChatHistory').mockImplementation(() => {});
@@ -58,7 +58,7 @@ describe('chatHistory', () => {
     });
 
     it('asks nothing of a server without chathistory', () => {
-      resetCapabilityState();
+      endIrcSession();
 
       requestLatestHistory('#chan');
 

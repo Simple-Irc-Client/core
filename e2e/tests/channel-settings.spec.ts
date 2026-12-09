@@ -5,8 +5,8 @@ import { connectViaWizard, testTag } from '../helpers';
 let bot: IrcClient;
 let tag: string;
 
-test.beforeEach(async ({}, testInfo) => {
-  tag = testTag(testInfo);
+test.beforeEach(async () => {
+  tag = testTag(test.info());
   // Bot joins a channel so ergo has at least one channel visible in LIST
   bot = await createIrcClient(`chansettingsbot-${tag}`);
   await bot.join(`#chan-settings-${tag}`);

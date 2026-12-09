@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, testTag } from '../helpers';
+import { connectViaWizard, dropConnectionWhileOffline, installWebSocketKillSwitch, testTag } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
 
 let bot: IrcClient;
@@ -59,7 +59,7 @@ test.describe('Chat history replayed after a reconnect', () => {
     await expect(unreadBadge(readChannel)).not.toBeVisible();
     await openChannel(currentChannel);
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     const rejoined = bot.waitForLine((line) => line.includes(`JOIN ${readChannel}`) && line.includes(`:${nick}!`), 30_000);
     await page.getByRole('button', { name: 'Connect' }).click();
     await rejoined;
@@ -85,7 +85,7 @@ test.describe('Chat history replayed after a reconnect', () => {
     const missed = Array.from({ length: 80 }, (_, index) => `missed ${String(index + 1).padStart(2, '0')}`);
     const lastMissed = 'missed 80';
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     const stored = bot.waitForLine((line) => line.endsWith(`PRIVMSG ${currentChannel} :${lastMissed}`));
     for (const text of missed) {
       bot.sendMessage(currentChannel, text);

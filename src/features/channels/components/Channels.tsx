@@ -56,6 +56,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   const { isChannelsDrawerOpen, toggleChannelsDrawer } = useChannelsDrawer();
 
   const isChannelListLoadingFinished = useActiveChannelList((slice) => slice.finished);
+  const channelListRefusal = useActiveChannelList((slice) => slice.refusal);
 
   const channelsList = useMemo(() => (isChannelListLoadingFinished ? getChannelListSortedByUsers() : []), [isChannelListLoadingFinished]);
 
@@ -245,7 +246,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                                   <Avatar
                                     src={channel.avatar}
                                     alt={channel.name}
-                                    fallbackLetter={channel.name.substring(1, 2).toUpperCase()}
+                                    fallback={channel.name.substring(1, 2).toUpperCase()}
                                     className="h-4 w-4"
                                   />
                                 ) : (
@@ -299,6 +300,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
         onOpenChange={setDialogOpen}
         channelList={channelsList}
         isLoading={!isChannelListLoadingFinished}
+        refusal={channelListRefusal}
         onJoin={handleJoinChannels}
         excludeChannels={openChannelNames}
       />

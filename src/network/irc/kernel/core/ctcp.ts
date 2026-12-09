@@ -6,17 +6,17 @@ import { addMessage } from '@/network/irc/kernel/replies';
 import { ircSendRawMessage } from '@/network/irc/network';
 import { setAddMessage, setIncreaseUnreadMessages } from '@features/channels/store/channels';
 import { handleE2eeCtcp } from '@features/e2ee/incoming';
+import { isWatching } from '@features/chat/watching';
 import { REPLY_TAG } from '@features/replies/replies';
 import { getUser } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
-import { announceHighlight, isHighlight, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
-import { getCurrentChannelName, getCurrentNick, isSameName } from '@features/networks/store/networks';
+import { announceHighlight, isHighlight, isOutsideEncryption, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
+import { getCurrentNick, isSameName } from '@features/networks/store/networks';
 
 // CTCP: \x01COMMAND params\x01
 export const handleCtcp = (ctx: IrcContext, nick: string, target: string, message: string): void => {
   const myNick = getCurrentNick();
-  const currentChannelName = getCurrentChannelName();
 
   const ctcpContent = message.split('\x01').join('');
 
@@ -25,7 +25,7 @@ export const handleCtcp = (ctx: IrcContext, nick: string, target: string, messag
   const ctcpParams = spaceIndex !== -1 ? ctcpContent.substring(spaceIndex + 1) : '';
 
   if (ctcpCommand.toUpperCase() === 'ACTION') {
-    handleCtcpAction(ctx, nick, target, ctcpParams, myNick, currentChannelName);
+    handleCtcpAction(ctx, nick, target, ctcpParams, myNick);
     return;
   }
 
@@ -110,14 +110,13 @@ export const handleCtcpAction = (
   nick: string,
   target: string,
   action: string,
-  myNick: string,
-  currentChannelName: string
+  myNick: string
 ): void => {
   const conversation = resolveConversation(nick, target, myNick);
   openConversationWindow(conversation);
   const { window, isOwn } = conversation;
 
-  if (window !== currentChannelName && !ctx.isHistory && !isOwn) {
+  if (!ctx.isHistory && !isOwn && !isWatching(window)) {
     setIncreaseUnreadMessages(window);
   }
 
@@ -134,10 +133,11 @@ export const handleCtcpAction = (
     category: MessageCategory.me,
     color: MessageColor.me,
     highlight,
+    ...(isOutsideEncryption(ctx, conversation) && { isOutsideEncryption: true }),
   });
-  trackReadPosition(ctx, window, currentChannelName);
+  trackReadPosition(ctx, window);
 
   if (highlight && !ctx.isHistory) {
-    announceHighlight(conversation, nick, action, currentChannelName);
+    announceHighlight(conversation, nick, action);
   }
 };

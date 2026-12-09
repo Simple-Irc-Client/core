@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { PASSWORD_FILE } from './global-setup';
+import { type SaslCredentials } from './irc-client';
 import { testServer } from './test-server';
 
 /** Each browser project runs every spec at once on the same servers: this suffix keeps their nicks and channels apart */
@@ -15,7 +16,8 @@ export const testTag = (testInfo: TestInfo): string => `${projectTag(testInfo)}$
  * touching the page itself. Must be called before `page.goto`.
  *
  * Exposes `window.__closeAllWS()` — closes every OPEN/CONNECTING app socket and
- * returns `{ total, closed }`. Same technique the reconnect specs already use
+ * returns `{ total, closed }` — and `window.__setOffline(offline)`, which sets
+ * `navigator.onLine` and fires `offline`/`online`. Same technique the reconnect specs already use
  * inline; shared here so the mobile-reconnect and e2ee-reconnect specs agree on
  * it. Playwright's own `context.setOffline` is avoided on purpose: it doesn't
  * reliably surface a `close` event to the app on every browser.
@@ -45,6 +47,14 @@ export const installWebSocketKillSwitch = async (page: Page): Promise<void> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).WebSocket.CLOSED = OrigWS.CLOSED;
 
+    let isOffline = false;
+    Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => !isOffline });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (globalThis as any).__setOffline = (offline: boolean) => {
+      isOffline = offline;
+      globalThis.dispatchEvent(new Event(offline ? 'offline' : 'online'));
+    };
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).__closeAllWS = () => {
       let closed = 0;
@@ -59,10 +69,23 @@ export const installWebSocketKillSwitch = async (page: Page): Promise<void> => {
   });
 };
 
-/** Force every live WebSocket on the page closed (see `installWebSocketKillSwitch`). */
+/** Force every live WebSocket on the page closed (see `installWebSocketKillSwitch`); the app reconnects by itself. */
 export const dropConnection = async (page: Page): Promise<void> => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (globalThis as any).__closeAllWS());
+};
+
+/** Loses the connection while the browser reports being offline: the app stays disconnected until `comeBackOnline`. */
+export const dropConnectionWhileOffline = async (page: Page): Promise<void> => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (globalThis as any).__setOffline(true));
+  await dropConnection(page);
+};
+
+/** The browser reports being online again, firing `online` (see `installWebSocketKillSwitch`). */
+export const comeBackOnline = async (page: Page): Promise<void> => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (globalThis as any).__setOffline(false));
 };
 
 const ERGO_HOST = 'localhost';
@@ -115,6 +138,14 @@ export const skipBouncerAccount = async (page: Page): Promise<void> => {
   await page.getByRole('button', { name: 'Skip' }).click();
 };
 
+/** The bouncer account step logs in with SASL, on a bouncer or on any server offering it */
+const fillBouncerAccount = async (page: Page, { account, password }: SaslCredentials): Promise<void> => {
+  await expect(page.getByRole('heading', { name: 'Bouncer account' })).toBeVisible();
+  await page.getByLabel('Username').fill(account);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Next' }).click();
+};
+
 /** How long the wizard waits, once connected, for NickServ to say the nick is registered (WizardLoading) */
 const WIZARD_NICKSERV_WAIT_MS = 5_000;
 
@@ -126,29 +157,9 @@ const WIZARD_NICKSERV_WAIT_MS = 5_000;
 export const connectViaWizard = async (
   page: Page,
   nick: string,
-  options: { channels?: string[] } = {},
+  options: { channels?: string[]; login?: SaslCredentials } = {},
 ): Promise<void> => {
-  // The page's clock, so the wizard's wait for NickServ can be passed at once
-  await page.clock.install();
-
-  // Step 1: Nick
-  await page.getByLabel('Enter your nickname').fill(nick);
-  await page.getByRole('button', { name: 'Next' }).click();
-
-  // Step 2: Server
-  await fillTestServer(page);
-
-  // Enter server password
-  await page.getByLabel('Server password').fill(getServerPassword());
-
-  await page.getByRole('button', { name: 'Next' }).click();
-  // Skipping it connects and goes to the loading step
-  await skipBouncerAccount(page);
-
-  // Step 3: Loading - wait for connection, then past the password check
-  await page.getByText('Connected').waitFor({ timeout: 15_000 });
-  await page.clock.fastForward(WIZARD_NICKSERV_WAIT_MS);
-  await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
+  await reachWizardChannelStep(page, nick, options.login);
 
   // Step 4: Channels - join or skip
   if (options.channels && options.channels.length > 0) {
@@ -172,7 +183,77 @@ export const connectViaWizard = async (
   await page.locator('#message-input').waitFor({ timeout: 10_000 });
 };
 
-/** Logs the connected app into a NickServ account */
+/** Fill in nick step and advance to the server step. */
+export const fillNickStep = async (page: Page, nick: string): Promise<void> => {
+  await page.getByLabel('Enter your nickname').fill(nick);
+  await page.getByRole('button', { name: 'Next' }).click();
+};
+
+/** Fill in server step with the project's test server and click Next. */
+export const fillServerStepAndConnect = async (page: Page): Promise<void> => {
+  await fillTestServer(page);
+  await page.getByLabel('Server password').fill(getServerPassword());
+  await page.getByRole('button', { name: 'Next' }).click();
+  await skipBouncerAccount(page);
+};
+
+/**
+ * Flag the current nick as password-protected and jump to the wizard's
+ * password step — exactly what kernel.ts's onNotice does once it sees a
+ * "This nickname is registered..." NOTICE from NickServ.
+ *
+ * We can't send that NOTICE for real here: ergo (the test ircd) hardcodes
+ * "NickServ" as a reserved/impersonation-protected nickname, so no bot can
+ * ever connect as NickServ to send it. Instead we call the exact same store
+ * actions the real notice handler calls. Vite's dev server serves unbundled
+ * ES modules, so importing this module URL from inside the page resolves to
+ * the very same module instance — and the same live Zustand store — the
+ * running app is using, not a separate copy.
+ */
+export const triggerPasswordRequired = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    // @ts-expect-error - resolved by Vite's dev server at runtime in the browser page;
+    // e2e/ isn't part of the tsc project (tsconfig.json only includes "src"), and there
+    // is no real module for tsc to resolve here regardless.
+    const settings = await import('/src/features/settings/store/settings.ts');
+    settings.setIsPasswordRequired(true);
+    settings.setWizardStep('password');
+  });
+
+/** The NickServ password saved, encrypted, for the current network, as persisted in localStorage */
+export const readEncryptedPassword = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => {
+    const networks = JSON.parse(localStorage.getItem('sic-networks') ?? '{}') as { state?: { activeNetworkId?: string } };
+    const settings = JSON.parse(localStorage.getItem('sic-settings') ?? '{}') as { state?: { serverPasswords?: Record<string, { encrypted: string }> } };
+    const networkId = networks.state?.activeNetworkId;
+    return networkId === undefined ? undefined : settings.state?.serverPasswords?.[networkId]?.encrypted;
+  });
+
+/** Goes through the wizard's nick, server and loading steps to the channel step, connected to the project's test server */
+export const reachWizardChannelStep = async (page: Page, nick: string, login?: SaslCredentials): Promise<void> => {
+  // The page's clock, so the wizard's wait for NickServ can be passed at once
+  await page.clock.install();
+
+  // Step 1: Nick
+  await page.getByLabel('Enter your nickname').fill(nick);
+  await page.getByRole('button', { name: 'Next' }).click();
+
+  // Step 2: Server
+  await fillTestServer(page);
+
+  // Enter server password
+  await page.getByLabel('Server password').fill(getServerPassword());
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  // Either connects and goes to the loading step
+  await (login === undefined ? skipBouncerAccount(page) : fillBouncerAccount(page, login));
+
+  // Step 3: Loading - wait for connection, then past the password check
+  await page.getByText('Connected').waitFor({ timeout: 15_000 });
+  await page.clock.fastForward(WIZARD_NICKSERV_WAIT_MS);
+  await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
+};
+
 export type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy';
 
 /** The dialog reopens on the last tab used, so a test always names the one it needs */
@@ -194,6 +275,7 @@ export const chooseMembershipEventsDisplay = async (page: Page, option: 'Show al
   await expect(page.getByRole('dialog')).toBeHidden();
 };
 
+/** Logs the connected app into a NickServ account */
 export const identifyInApp = async (page: Page, account: string, password: string): Promise<void> => {
   const messageInput = page.locator('#message-input');
   await messageInput.fill(`/msg NickServ IDENTIFY ${account} ${password}`);

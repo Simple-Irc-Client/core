@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { BodyKind } from '../protocol';
+import { BodyKind, PROTOCOL_VERSION } from '../protocol';
 import { E2eeState } from '../store/e2ee';
 
 type SessionModule = typeof import('../session');
@@ -228,7 +228,7 @@ describe('e2ee session', () => {
 
       expect(offer).toHaveLength(1);
       expect(offer[0]).toMatchObject({ verb: 'PRIVMSG', target: 'bob' });
-      expect(offer[0]?.body.startsWith('SIC-E2EE OFFER 1 ')).toBe(true);
+      expect(offer[0]?.body.startsWith(`SIC-E2EE OFFER ${PROTOCOL_VERSION} `)).toBe(true);
 
       const { parseCtcpFrame } = await import('../protocol');
       const frame = parseCtcpFrame(offer[0]?.body ?? '');
@@ -240,7 +240,7 @@ describe('e2ee session', () => {
 
       const accept = drain(bob);
       expect(accept[0]).toMatchObject({ verb: 'NOTICE', target: 'alice' });
-      expect(accept[0]?.body.startsWith('SIC-E2EE ACCEPT 1 ')).toBe(true);
+      expect(accept[0]?.body.startsWith(`SIC-E2EE ACCEPT ${PROTOCOL_VERSION} `)).toBe(true);
     });
 
     it('parks an inbound offer in `incoming` until the user acts on it', async () => {
@@ -314,7 +314,7 @@ describe('e2ee session', () => {
 
       await alice.session.offerEncryption('bob');
       const [offer] = drain(alice);
-      const body = (offer?.body ?? '').replace('OFFER 1 ', 'OFFER 99 ');
+      const body = (offer?.body ?? '').replace(`OFFER ${PROTOCOL_VERSION} `, 'OFFER 99 ');
       const { parseCtcpFrame } = await import('../protocol');
       const frame = parseCtcpFrame(body);
       if (frame?.type !== 'offer') {
@@ -709,15 +709,76 @@ describe('e2ee session', () => {
       expect(alice.pins.getPin('alice-net', 'nick:bob[1]')).toBeDefined();
     });
 
-    it('anchors the pin to a services account when the peer has one', async () => {
+    it('pins a peer with a services account under the account and the nick', async () => {
       accounts.set('bob', 'BobAccount');
       const alice = await createClient('alice');
       const bob = await createClient('bob');
 
       await completeHandshake(alice, bob);
 
-      expect(alice.pins.getPin('alice-net', 'account:bobaccount')).toBeDefined();
-      expect(alice.pins.getPin('alice-net', 'nick:bob')).toBeUndefined();
+      expect(alice.pins.getPin('alice-net', 'account:bobaccount')?.identityKeyB64).toBeDefined();
+      expect(alice.pins.getPin('alice-net', 'nick:bob')).toEqual(alice.pins.getPin('alice-net', 'account:bobaccount'));
+    });
+
+    /** Bob, logged in to his account, has a session with Alice; then it ends */
+    const pinBobByAccount = async (): Promise<{ alice: Client; realFingerprint: string | undefined }> => {
+      accounts.set('bob', 'BobAccount');
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const realFingerprint = alice.store.getSession('bob')?.theirFingerprint;
+      alice.session.endSession('bob', false);
+      drain(alice);
+      return { alice, realFingerprint };
+    };
+
+    /** Someone with another identity key offers to Alice as `bob` */
+    const offerAsImpostor = async (alice: Client): Promise<void> => {
+      const impostor = await createClient('bob', 'impostor-net');
+      await impostor.session.offerEncryption('alice');
+      const { parseCtcpFrame } = await import('../protocol');
+      const frame = parseCtcpFrame(drain(impostor)[0]?.body ?? '');
+      if (frame?.type !== 'offer') {
+        throw new Error('expected an offer frame');
+      }
+      await alice.session.handleHandshakeFrame('bob', frame, 'privmsg');
+    };
+
+    it('warns when someone not logged in takes the nick of a peer pinned by account', async () => {
+      const { alice, realFingerprint } = await pinBobByAccount();
+      accounts.delete('bob');
+
+      await offerAsImpostor(alice);
+
+      expect(alice.store.getSession('bob')).toMatchObject({ state: E2eeState.fingerprintChanged, expectedFingerprint: realFingerprint });
+    });
+
+    it('warns when someone logged in to another account takes the nick', async () => {
+      const { alice, realFingerprint } = await pinBobByAccount();
+      accounts.set('bob', 'MalloryAccount');
+
+      await offerAsImpostor(alice);
+
+      expect(alice.store.getSession('bob')).toMatchObject({ state: E2eeState.fingerprintChanged, expectedFingerprint: realFingerprint });
+    });
+
+    it('trusts the account\'s pin over a nick someone else held before', async () => {
+      const alice = await createClient('alice');
+      const carol = await createClient('bob', 'carol-net');
+      await completeHandshake(alice, carol);
+      alice.session.endSession('bob', false);
+      drain(alice);
+      // Bob, logged in, first talks to Alice as `bobby`; one identity per network
+      accounts.set('bobby', 'BobAccount');
+      await completeHandshake(alice, await createClient('bobby', 'bob-net'));
+      alice.session.endSession('bobby', false);
+      drain(alice);
+
+      accounts.set('bob', 'BobAccount');
+      await completeHandshake(alice, await createClient('bob', 'bob-net'));
+
+      expect(alice.store.getSessionState('bob')).toBe(E2eeState.active);
+      expect(alice.pins.getPin('alice-net', 'nick:bob')?.identityKeyB64).toBe(alice.pins.getPin('alice-net', 'account:bobaccount')?.identityKeyB64);
     });
 
     it('blocks instead of re-keying when the identity behind a nick changes', async () => {
@@ -998,6 +1059,58 @@ describe('e2ee session', () => {
       }
 
       await expect(bob.session.decryptSealed('alice', result.sealed)).rejects.toThrow();
+    });
+  });
+
+  describe('replays', () => {
+    /** Alice's next message to Bob, sealed and reassembled on Bob's side, not yet decrypted */
+    const sealedFromAliceToBob = async (alice: Client, bob: Client, text: string): Promise<string> => {
+      const { parseCtcpFrame } = await import('../protocol');
+      await alice.session.sendEncrypted('bob', text, BodyKind.message);
+      for (const line of drain(alice)) {
+        const frame = parseCtcpFrame(line.body);
+        const result = frame?.type === 'cipher' ? bob.session.acceptCipherChunk('alice', frame) : undefined;
+        if (result?.status === 'complete') {
+          return result.sealed;
+        }
+      }
+      throw new Error('Message never completed reassembly');
+    };
+
+    it('refuses a message replayed into the session', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const sealed = await sealedFromAliceToBob(alice, bob, 'transfer 100');
+      await bob.session.decryptSealed('alice', sealed);
+
+      await expect(bob.session.decryptSealed('alice', sealed)).rejects.toThrow(/replayed/i);
+    });
+
+    it('accepts messages whose decryption finishes out of order', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const first = await sealedFromAliceToBob(alice, bob, 'first');
+      const second = await sealedFromAliceToBob(alice, bob, 'second');
+
+      await expect(bob.session.decryptSealed('alice', second)).resolves.toEqual({ kind: BodyKind.message, text: 'second' });
+      await expect(bob.session.decryptSealed('alice', first)).resolves.toEqual({ kind: BodyKind.message, text: 'first' });
+    });
+
+    it('counts afresh in a new session', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      await bob.session.decryptSealed('alice', await sealedFromAliceToBob(alice, bob, 'old session'));
+
+      alice.session.endSession('bob', false);
+      bob.session.endSession('alice', false);
+      drain(alice);
+      await completeHandshake(alice, bob);
+
+      await expect(bob.session.decryptSealed('alice', await sealedFromAliceToBob(alice, bob, 'new session')))
+        .resolves.toEqual({ kind: BodyKind.message, text: 'new session' });
     });
   });
 

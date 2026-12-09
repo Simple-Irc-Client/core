@@ -7,6 +7,8 @@ const MAX_CHANNELS = 10_000;
 interface ChannelListSlice {
   channels: ChannelList[];
   finished: boolean;
+  /** Why the server sent no list, when it refused one (e.g. rate-limited) */
+  refusal: string | undefined;
   alisMode: boolean;
   listDeprecated: boolean;
 }
@@ -14,6 +16,7 @@ interface ChannelListSlice {
 const NO_CHANNEL_LIST: ChannelListSlice = {
   channels: [],
   finished: false,
+  refusal: undefined,
   alisMode: false,
   listDeprecated: false,
 };
@@ -22,6 +25,7 @@ interface ChannelListStore extends NetworkSlices<ChannelListSlice> {
   setAddChannel: (name: string, users: number, topic: string) => void;
   setClear: () => void;
   setFinished: (status: boolean) => void;
+  setRefused: (reason: string) => void;
   setAlisMode: (mode: boolean) => void;
   setListDeprecated: (deprecated: boolean) => void;
 }
@@ -41,6 +45,12 @@ export const useChannelListStore = create<ChannelListStore>()((set) => ({
   setFinished: (status: boolean): void => {
     set((state) => updateActiveSlice(state, () => ({
       finished: status,
+    })));
+  },
+  setRefused: (reason: string): void => {
+    set((state) => updateActiveSlice(state, () => ({
+      finished: true,
+      refusal: reason,
     })));
   },
   setAlisMode: (mode: boolean): void => {
@@ -82,6 +92,10 @@ export const setChannelListClear = (): void => {
 
 export const setChannelListFinished = (status: boolean): void => {
   useChannelListStore.getState().setFinished(status);
+};
+
+export const setChannelListRefused = (reason: string): void => {
+  useChannelListStore.getState().setRefused(reason);
 };
 
 export const setAlisMode = (mode: boolean): void => {

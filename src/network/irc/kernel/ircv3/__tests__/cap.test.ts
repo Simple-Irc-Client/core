@@ -12,11 +12,12 @@ import * as saslFile from '@/network/irc/sasl';
 import * as stsStoreFile from '@/network/irc/store/stsStore';
 import { DEBUG_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel ircv3/cap', () => {
   setupKernelTest();
 
-  it('test CAP LS with STS saves SASL credentials before disconnect', () => {
+  it('test CAP LS with STS ends the connection but keeps the session credentials for the TLS one', () => {
     vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
     vi.spyOn(networksStore, 'setSupportedOption').mockImplementation(() => {});
@@ -41,19 +42,17 @@ describe('kernel ircv3/cap', () => {
     }));
     vi.spyOn(stsStoreFile, 'setSTSPolicy').mockImplementation(() => {});
     vi.spyOn(stsFile, 'setPendingSTSUpgrade').mockImplementation(() => {});
-    const mockSaveSaslCredentials = vi.spyOn(saslFile, 'saveSaslCredentialsForReconnect').mockImplementation(async () => {});
-    const mockIrcDisconnect = vi.spyOn(networkFile, 'ircDisconnect').mockImplementation(() => {});
+    const mockForgetCredentials = vi.spyOn(saslFile, 'forgetSessionCredentials');
+    const mockEndIrcConnection = vi.spyOn(networkFile, 'endIrcConnection').mockImplementation(() => {});
 
     const line = ':irc.test.com CAP * LS :sts=port=6697,duration=300';
     new Kernel({ type: 'raw', line }).handle();
 
-    // SASL credentials should be saved before disconnect
-    expect(mockSaveSaslCredentials).toHaveBeenCalledTimes(1);
-    expect(mockIrcDisconnect).toHaveBeenCalledTimes(1);
+    expect(mockEndIrcConnection).toHaveBeenCalledTimes(1);
+    expect(mockForgetCredentials).not.toHaveBeenCalled();
   });
 
-  it('test CAP LS with STS triggers handleSocketClose directly after ircDisconnect', async () => {
-    vi.useFakeTimers();
+  it('test CAP LS with STS triggers handleSocketClose directly after ending the connection', () => {
     vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
     vi.spyOn(networksStore, 'setSupportedOption').mockImplementation(() => {});
@@ -78,10 +77,9 @@ describe('kernel ircv3/cap', () => {
     }));
     vi.spyOn(stsStoreFile, 'setSTSPolicy').mockImplementation(() => {});
     vi.spyOn(stsFile, 'setPendingSTSUpgrade').mockImplementation(() => {});
-    vi.spyOn(saslFile, 'saveSaslCredentialsForReconnect').mockImplementation(async () => {});
-    vi.spyOn(networkFile, 'ircDisconnect').mockImplementation(() => {});
+    vi.spyOn(networkFile, 'endIrcConnection').mockImplementation(() => {});
 
-    // After ircDisconnect, handleSocketClose should run, which needs these:
+    // After endIrcConnection, handleSocketClose should run, which needs these:
     vi.spyOn(stsFile, 'getPendingSTSUpgrade').mockImplementation(() => ({
       host: 'irc.test.com',
       port: 6697,
@@ -97,8 +95,7 @@ describe('kernel ircv3/cap', () => {
       servers: ['irc.test.com'],
     }));
     vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'testNick');
-    const mockRestoreSaslCredentials = vi.spyOn(saslFile, 'restoreSaslCredentials').mockImplementation(async () => true);
-    const mockIrcConnectWithTLS = vi.spyOn(networkFile, 'ircConnectWithTLS').mockImplementation(() => {});
+    const mockScheduleSTSUpgrade = vi.spyOn(networkFile, 'scheduleSTSUpgrade').mockImplementation(() => {});
 
     const line = ':irc.test.com CAP * LS :sts=port=6697,duration=300';
     new Kernel({ type: 'raw', line }).handle();
@@ -106,19 +103,7 @@ describe('kernel ircv3/cap', () => {
     // handleSocketClose should have been called directly (not via onclose event)
     expect(mockIncrementSTSRetries).toHaveBeenCalledTimes(1);
     expect(mockSetIsConnecting).toHaveBeenCalledWith(true);
-
-    // Advance past the setTimeout delay to trigger TLS reconnection
-    await vi.advanceTimersByTimeAsync(1000);
-
-    expect(mockRestoreSaslCredentials).toHaveBeenCalledTimes(1);
-    expect(mockIrcConnectWithTLS).toHaveBeenCalledTimes(1);
-    expect(mockIrcConnectWithTLS).toHaveBeenCalledWith(
-      expect.objectContaining({ servers: ['irc.test.com'] }),
-      'testNick',
-      6697,
-    );
-
-    vi.useRealTimers();
+    expect(mockScheduleSTSUpgrade).toHaveBeenCalledExactlyOnceWith(6697, expect.any(Function));
   });
 
   it('test raw CAP #1', () => {
@@ -151,7 +136,8 @@ describe('kernel ircv3/cap', () => {
     vi.spyOn(capabilitiesFile, 'getCapabilitiesToRequest').mockReturnValue([]);
     vi.spyOn(capabilitiesFile, 'markCapabilitiesRequested').mockImplementation(() => {});
     vi.spyOn(capabilitiesFile, 'setAwaitingMoreCaps').mockImplementation(() => {});
-    const mockEndCapNegotiation = vi.spyOn(capabilitiesFile, 'endCapNegotiation').mockImplementation(() => {});
+    capabilitiesFile.startCapNegotiation();
+    const mockEndCapNegotiation = vi.spyOn(capabilitiesFile, 'endCapNegotiation');
 
     const line = ':jowisz.pirc.pl CAP * LS :unrealircd.org/json-log';
 
@@ -180,7 +166,8 @@ describe('kernel ircv3/cap', () => {
       vi.spyOn(networksStore, 'getIsConnected').mockImplementation(() => false);
       const mockIrcSendCommand = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => true);
       const mockIrcSendRawMessage = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
-      capabilitiesFile.resetCapabilityState();
+      endIrcSession();
+      capabilitiesFile.startCapNegotiation();
 
       new Kernel({ type: 'raw', line: ':ergo.test CAP * ACK :draft/pre-away labeled-response batch' }).handle();
 
@@ -196,6 +183,7 @@ describe('kernel ircv3/cap', () => {
     const mockIrcRequestMetadata = vi.spyOn(networkFile, 'ircRequestMetadata').mockImplementation(() => {});
     const mockIrcSendRawMessage = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
 
+    capabilitiesFile.startCapNegotiation();
     // CAP ACK - server acknowledged capabilities, should call setSupportedOption for each
     const line = ':saturn.pirc.pl CAP sic-test ACK :away-notify invite-notify extended-join userhost-in-names multi-prefix cap-notify account-notify message-tags batch server-time account-tag';
 
@@ -212,5 +200,51 @@ describe('kernel ircv3/cap', () => {
 
     expect(mockSetAddMessage).toHaveBeenNthCalledWith(1, expect.objectContaining({ target: DEBUG_CHANNEL, message: `>> ${line}` }));
     expect(mockSetAddMessage).toHaveBeenCalledTimes(1);
+  });
+
+  describe('negotiation ends once, at registration', () => {
+    const stubOutput = () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      vi.spyOn(networksStore, 'setSupportedOption').mockImplementation(() => {});
+      vi.spyOn(networkFile, 'ircRequestMetadata').mockImplementation(() => {});
+      return vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
+    };
+    const sent = (mockSend: ReturnType<typeof stubOutput>): string[] => mockSend.mock.calls.map(([line]) => line);
+
+    afterEach(() => {
+      endIrcSession();
+      saslFile.clearSaslCredentials();
+    });
+
+    it('treats a capability acknowledged after registration as just enabled', () => {
+      const mockSend = stubOutput();
+      saslFile.setSaslCredentials('alice', 'secret');
+      capabilitiesFile.addAvailableCapabilities({ sasl: 'PLAIN' });
+
+      new Kernel({ type: 'raw', line: ':server CAP alice ACK :sasl' }).handle();
+
+      expect(capabilitiesFile.isCapabilityEnabled('sasl')).toBe(true);
+      expect(sent(mockSend)).toEqual([]);
+    });
+
+    it('ends negotiation once when SASL is aborted and the server confirms it', () => {
+      const mockSend = stubOutput();
+      capabilitiesFile.startCapNegotiation();
+
+      new Kernel({ type: 'raw', line: ':server 906 alice :SASL authentication aborted' }).handle();
+      new Kernel({ type: 'raw', line: ':server 906 alice :SASL authentication aborted' }).handle();
+
+      expect(sent(mockSend).filter((line) => line === 'CAP END')).toHaveLength(1);
+    });
+
+    it('asks for metadata only when a metadata capability is acknowledged', () => {
+      stubOutput();
+      const mockRequestMetadata = vi.mocked(networkFile.ircRequestMetadata);
+      capabilitiesFile.markCapabilitiesAcknowledged(['draft/metadata-2']);
+
+      new Kernel({ type: 'raw', line: ':server CAP alice ACK :away-notify' }).handle();
+
+      expect(mockRequestMetadata).not.toHaveBeenCalled();
+    });
   });
 });

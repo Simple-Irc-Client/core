@@ -21,6 +21,7 @@ export const isGatewayMode = (): boolean => gatewayHost !== '';
 export const encryptionKey = import.meta.env.VITE_ENCRYPTION_KEY || '';
 
 export const defaultIRCPort = 6667;
+export const defaultTlsIRCPort = 6697;
 
 export const maxMessages = 300;
 export const maxViewedMessages = 1000;

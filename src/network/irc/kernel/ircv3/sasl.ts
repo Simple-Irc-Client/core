@@ -4,7 +4,7 @@ import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context'
 import { showReply } from '@/network/irc/kernel/replies';
 import { finishCapNegotiation } from '@/network/irc/kernel/ircv3/cap';
 import { ircSendRawMessage } from '@/network/irc/network';
-import { handleSaslChallenge, isSaslInProgress, saveSaslCredentialsForReconnect, setAuthenticatedAccount, setSaslState } from '@/network/irc/sasl';
+import { canFallBackToPlain, collectSaslChunk, fallBackToPlain, getSaslExchange, getSaslMechanism, handleSaslChallenge, isSaslInProgress, setAuthenticatedAccount, setSaslState, type SaslAnswer } from '@/network/irc/sasl';
 import { MessageCategory } from '@shared/types';
 
 const RPL_LOGGEDIN = '900';
@@ -17,28 +17,53 @@ const ERR_SASLABORTED = '906';
 const ERR_SASLALREADY = '907';
 const RPL_SASLMECHS = '908';
 
-// AUTHENTICATE + (server ready for credentials)
-// AUTHENTICATE <base64 challenge> (for mechanisms that need it)
-export const onAuthenticate = (ctx: IrcContext): void => {
-  const challenge = ctx.line[0] ?? '+';
+const abortSasl = (ctx: IrcContext, answer: Extract<SaslAnswer, { kind: 'abort' }>): void => {
+  ircSendRawMessage('AUTHENTICATE *');
+  setSaslState('failed');
+  if (answer.reason === 'serverNotVerified') {
+    showReply(ctx, { message: i18next.t('kernel.sasl.serverNotVerified'), target: STATUS_CHANNEL, category: MessageCategory.error });
+  }
+  finishCapNegotiation();
+};
 
+/** An answer that couldn't be worked out ends the login like any other abort, rather than leave registration waiting */
+const workOutAnswer = async (payload: string): Promise<SaslAnswer> => {
+  try {
+    return await handleSaslChallenge(payload, getSaslMechanism());
+  } catch (error) {
+    console.error('SASL answer failed:', error);
+    return { kind: 'abort', reason: 'unexpected' };
+  }
+};
+
+const answerSasl = async (ctx: IrcContext, payload: string): Promise<void> => {
+  const exchange = getSaslExchange();
+  const answer = await workOutAnswer(payload);
+  // The connection moved on while SCRAM computed (a reconnect, a fallback)
+  if (exchange !== getSaslExchange() || !isSaslInProgress()) {
+    return;
+  }
+  if (answer.kind === 'abort') {
+    abortSasl(ctx, answer);
+    return;
+  }
+  for (const line of answer.lines) {
+    ircSendRawMessage(`AUTHENTICATE ${line}`);
+  }
+};
+
+// AUTHENTICATE + (server ready for credentials)
+// AUTHENTICATE <base64 challenge> (for mechanisms that need it), in 400-byte chunks
+export const onAuthenticate = (ctx: IrcContext): void => {
   if (!isSaslInProgress()) {
     return;
   }
 
   setSaslState('authenticating');
 
-  const responses = handleSaslChallenge(challenge, 'PLAIN');
-
-  if (responses === null) {
-    ircSendRawMessage('AUTHENTICATE *');
-    setSaslState('failed');
-    finishCapNegotiation();
-    return;
-  }
-
-  for (const response of responses) {
-    ircSendRawMessage(`AUTHENTICATE ${response}`);
+  const payload = collectSaslChunk(ctx.line[0] ?? '+');
+  if (payload !== undefined) {
+    void answerSasl(ctx, payload);
   }
 };
 
@@ -80,12 +105,10 @@ export const onRaw902 = (ctx: IrcContext): void => {
 
 // :server 903 <nick> :SASL authentication successful
 export const onRaw903 = (ctx: IrcContext): void => {
-  // Before setSaslState clears the plaintext
-  void saveSaslCredentialsForReconnect();
   setSaslState('success');
 
   showReply(ctx, {
-    message: i18next.t('kernel.sasl.success'),
+    message: i18next.t('kernel.sasl.success', { mechanism: getSaslMechanism() }),
     target: STATUS_CHANNEL,
     category: MessageCategory.info,
   });
@@ -95,6 +118,12 @@ export const onRaw903 = (ctx: IrcContext): void => {
 
 // :server 904 <nick> :SASL authentication failed
 export const onRaw904 = (ctx: IrcContext): void => {
+  if (canFallBackToPlain()) {
+    showReply(ctx, { message: i18next.t('kernel.sasl.scramFailed'), target: STATUS_CHANNEL, category: MessageCategory.info });
+    ircSendRawMessage(`AUTHENTICATE ${fallBackToPlain()}`);
+    return;
+  }
+
   setSaslState('failed');
 
   showReply(ctx, {

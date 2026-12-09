@@ -169,6 +169,8 @@ describe('kernel unhandled', () => {
       ':server 251 mynick :There are 3 users',
       ':ruthenium.libera.chat 415 mynick ##chan :Cannot send message to channel (+R) - you need to be logged into your NickServ account',
       ':server 439 mynick :This server has anti-spambot mechanisms enabled.',
+      ':atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #chan',
+      ':desktop-7nlcko7.local 927 mynick #home :Already in the channel.',
       ':server 931 mynick :Malicious bots, spammers, and other automated systems of dubious origin are NOT welcome here.',
       ':netsplit.pirc.pl 974 mynick H :Invalid syntax for MODE +H. Use +H lines:period.',
     ])('does not report numerics that have a handler: %s', (line) => {

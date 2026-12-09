@@ -176,6 +176,60 @@ describe('tauriTransport', () => {
     });
   });
 
+  describe('order of outbound commands', () => {
+    /** Tauri runs each command as a task of its own; these stay in flight until the test settles them */
+    const pending: { command: string; line?: string; settle: (error?: Error) => void }[] = [];
+
+    const invokedCommands = (): string[] => pending.map(({ command, line }) => (line === undefined ? command : `${command} ${line}`));
+
+    beforeEach(async () => {
+      pending.length = 0;
+      mockInvoke.mockResolvedValue('conn-1');
+      transport.initTauriIrc(baseServer);
+      await flush();
+      mockInvoke.mockReset();
+      mockInvoke.mockImplementation((command: string, args: { line?: string }) => new Promise<void>((resolve, reject) => {
+        pending.push({ command, line: args.line, settle: (error) => (error ? reject(error) : resolve()) });
+      }));
+    });
+
+    it('sends a line only after the one before it reached the connection', async () => {
+      void transport.sendTauriRaw('AUTHENTICATE PLAIN');
+      void transport.sendTauriRaw('AUTHENTICATE dXNlcgB1c2VyAHBhc3M=');
+      await flush();
+
+      expect(invokedCommands()).toEqual(['irc_send AUTHENTICATE PLAIN']);
+      pending[0]?.settle();
+      await flush();
+
+      expect(invokedCommands()).toEqual(['irc_send AUTHENTICATE PLAIN', 'irc_send AUTHENTICATE dXNlcgB1c2VyAHBhc3M=']);
+    });
+
+    it('disconnects only after the lines sent before it, so a QUIT goes out', async () => {
+      void transport.sendTauriRaw('QUIT :bye');
+      transport.disconnectTauriIrc();
+      await flush();
+
+      expect(invokedCommands()).toEqual(['irc_send QUIT :bye']);
+      pending[0]?.settle();
+      await flush();
+
+      expect(invokedCommands()).toEqual(['irc_send QUIT :bye', 'irc_disconnect']);
+    });
+
+    it('goes on with the next line when one fails, reporting the failure', async () => {
+      void transport.sendTauriRaw('PRIVMSG #a :one');
+      void transport.sendTauriRaw('PRIVMSG #a :two');
+      await flush();
+
+      pending[0]?.settle(new Error('connection closed'));
+      await flush();
+
+      expect(eventCallback).toHaveBeenCalledWith('sic-irc-event', { type: 'error', line: 'connection closed' });
+      expect(invokedCommands()).toEqual(['irc_send PRIVMSG #a :one', 'irc_send PRIVMSG #a :two']);
+    });
+  });
+
   it('surfaces a connect failure as an error + close', async () => {
     mockInvoke.mockRejectedValue(new Error('connect refused'));
     transport.initTauriIrc(baseServer);
@@ -234,6 +288,20 @@ describe('tauriTransport', () => {
       expect(transport.isTauriConnecting()).toBe(true);
 
       // A late 'closed' from the first attempt must not reset the second.
+      staleChannel?.emit({ type: 'closed' });
+      expect(transport.isTauriConnecting()).toBe(true);
+      expect(eventCallback).not.toHaveBeenCalled();
+    });
+
+    it('replaces a connection that is still connecting', async () => {
+      transport.initTauriIrc(baseServer);
+      const staleChannel = lastChannel;
+
+      transport.initTauriIrc(baseServer);
+      resolveConnect('fresh-conn');
+      await flush();
+
+      expect(transport.isTauriConnecting()).toBe(true);
       staleChannel?.emit({ type: 'closed' });
       expect(transport.isTauriConnecting()).toBe(true);
       expect(eventCallback).not.toHaveBeenCalled();

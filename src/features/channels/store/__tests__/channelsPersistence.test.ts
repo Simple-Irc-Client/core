@@ -15,12 +15,14 @@ interface SavedChannels {
   version: number;
 }
 
-/** IndexedDB as a map, written at once */
-const createMemoryStorage = (initial: Record<string, SavedChannels> = {}) => {
+/** IndexedDB as a map, written at once; reading an `unreadable` key fails */
+const createMemoryStorage = (initial: Record<string, SavedChannels> = {}, unreadable: string[] = []) => {
   const values = new Map(Object.entries(initial));
+  const read = (key: string): Promise<SavedChannels | undefined> =>
+    (unreadable.includes(key) ? Promise.reject(new Error(`cannot read ${key}`)) : Promise.resolve(values.get(key)));
   const storage: NetworkStorage<SavedChannels> = {
-    load: (networkId) => Promise.resolve(values.get(`sic-channels:${networkId}`)),
-    loadKey: (key) => Promise.resolve(values.get(key)),
+    load: (networkId) => read(`sic-channels:${networkId}`),
+    loadKey: read,
     save: (networkId, value) => { values.set(`sic-channels:${networkId}`, value); },
     saveNow: (networkId, value) => { values.set(`sic-channels:${networkId}`, value); return Promise.resolve(); },
     removeKey: (key) => { values.delete(key); return Promise.resolve(); },
@@ -48,6 +50,8 @@ const savedWindows = (channels: string[], messages: Message[] = []): SavedChanne
 });
 
 const OTHER_SERVER = { default: 0, encoding: 'utf8', network: 'OtherNet', servers: ['irc.other.net'] };
+const TWO_SERVERS = { ...TEST_SERVER, servers: ['irc.test.net', 'irc2.test.net'] };
+const OTHER_LEGACY_KEY = 'sic-channels:TestNet:irc2.test.net';
 
 describe('channels persistence', () => {
   let stop: (() => void) | undefined;
@@ -62,8 +66,8 @@ describe('channels persistence', () => {
     stop = undefined;
   });
 
-  const start = (initial: Record<string, SavedChannels> = {}) => {
-    const memory = createMemoryStorage(initial);
+  const start = (initial: Record<string, SavedChannels> = {}, unreadable: string[] = []) => {
+    const memory = createMemoryStorage(initial, unreadable);
     const persistence = startChannelsPersistence(memory.storage);
     stop = persistence.stop;
     return { ...memory, persistence };
@@ -111,17 +115,43 @@ describe('channels persistence', () => {
       expect(getMessages('#saved').map((message) => message.id)).toEqual(['old', 'live']);
     });
 
-    it('adopts the windows an older version saved per server, and drops the older keys', async () => {
+    it('adopts the windows an older version saved on every server of the network, and drops the older keys', async () => {
       const legacyKey = 'sic-channels:TestNet:irc.test.net';
-      const { persistence, values } = start({ [legacyKey]: savedWindows(['#legacy']), 'sic-channels:TestNet:irc2.test.net': savedWindows(['#other-server']) });
-      activateNetwork({ ...TEST_SERVER, servers: ['irc.test.net', 'irc2.test.net'] }, 'alice');
+      const { persistence, values } = start({ [legacyKey]: savedWindows(['#legacy']), [OTHER_LEGACY_KEY]: savedWindows(['#other-server']) });
+      activateNetwork(TWO_SERVERS, 'alice');
+
+      await persistence.loadNetwork('TestNet');
+
+      expect(values.get('sic-channels:TestNet')?.state.openChannelsShortList.map((channel) => channel.name)).toEqual(['#legacy', '#other-server']);
+      expect(values.has(legacyKey)).toBe(false);
+      expect(values.has(OTHER_LEGACY_KEY)).toBe(false);
+    });
+
+    it('combines the history a window had on each server of the network', async () => {
+      const { persistence } = start({
+        'sic-channels:TestNet:irc.test.net': savedWindows(['#chat'], [createMessageAt('first', 'on one', '#chat', '2026-10-01T10:00:00.000Z')]),
+        [OTHER_LEGACY_KEY]: savedWindows(['#chat'], [createMessageAt('second', 'on another', '#chat', '2026-10-02T10:00:00.000Z')]),
+      });
+      activateNetwork(TWO_SERVERS, 'alice');
+
+      await persistence.loadNetwork('TestNet');
+
+      expect(getMessages('#chat').map((message) => message.id)).toEqual(['first', 'second']);
+    });
+
+    it('keeps an older key it cannot read, to adopt it once it can', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { persistence, values } = start(
+        { 'sic-channels:TestNet:irc.test.net': savedWindows(['#legacy']), [OTHER_LEGACY_KEY]: savedWindows(['#other-server']) },
+        [OTHER_LEGACY_KEY],
+      );
+      activateNetwork(TWO_SERVERS, 'alice');
 
       await persistence.loadNetwork('TestNet');
 
       expect(getChannel('#legacy')).toBeDefined();
-      expect(values.get('sic-channels:TestNet')?.state.openChannelsShortList.map((channel) => channel.name)).toEqual(['#legacy']);
-      expect(values.has(legacyKey)).toBe(false);
-      expect(values.has('sic-channels:TestNet:irc2.test.net')).toBe(false);
+      expect(values.has('sic-channels:TestNet:irc.test.net')).toBe(false);
+      expect(values.has(OTHER_LEGACY_KEY)).toBe(true);
     });
 
     it('adopts the windows an older version saved for a network on a bouncer', async () => {
@@ -163,6 +193,18 @@ describe('channels persistence', () => {
       setAddChannel('#early', ChannelCategory.channel);
 
       expect(values.get('sic-channels:TestNet')?.state.openChannelsShortList.map((channel) => channel.name)).toEqual(['#saved']);
+    });
+
+    it('does not save over windows it cannot read', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { persistence, values } = start({ 'sic-channels:TestNet': savedWindows(['#saved']) }, ['sic-channels:TestNet']);
+      connectTestNetwork();
+      await persistence.loadNetwork('TestNet');
+
+      setAddChannel('#early', ChannelCategory.channel);
+
+      expect(values.get('sic-channels:TestNet')?.state.openChannelsShortList.map((channel) => channel.name)).toEqual(['#saved']);
+      expect(warn).toHaveBeenCalledWith('Saved windows could not be read:', expect.any(Error));
     });
 
     it('never saves the windows from before a network is chosen', () => {

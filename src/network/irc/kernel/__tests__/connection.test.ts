@@ -8,8 +8,9 @@ import * as networksStore from '@features/networks/store/networks';
 import * as currentChannel from '@features/networks/currentChannel';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networkFile from '@/network/irc/network';
+import * as sessionFile from '@/network/irc/session';
 import * as stsFile from '@/network/irc/sts';
-import * as saslFile from '@/network/irc/sasl';
+import * as gatewaySessionFile from '@/network/irc/gatewaySession';
 import i18next from '@/app/i18n';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory } from '@shared/types';
@@ -33,6 +34,17 @@ describe('kernel connection', () => {
     expect(mockSend).not.toHaveBeenCalledWith(expect.stringMatching(/^PASS /));
   });
 
+  it('test connect sends a username a server accepts when the nick has characters a username can\'t', () => {
+    vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'josh|droid');
+    vi.spyOn(networksStore, 'getServer').mockImplementation(() => undefined);
+    const mockSend = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
+
+    new Kernel({ type: 'connect' }).handle();
+
+    expect(mockSend).toHaveBeenCalledWith('NICK josh|droid');
+    expect(mockSend).toHaveBeenCalledWith('USER joshdroid 0 * :josh|droid');
+  });
+
   it('test connect sends PASS before NICK when server has a password', () => {
     vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'TestNick');
     vi.spyOn(networksStore, 'getServer').mockImplementation(
@@ -46,6 +58,7 @@ describe('kernel connection', () => {
     const calls = mockSend.mock.calls.map((c) => c[0] as string);
     expect(calls.indexOf('PASS sekret')).toBeLessThan(calls.indexOf('NICK TestNick'));
   });
+
 
   describe('view on connect', () => {
     const stubConnect = () => {
@@ -103,15 +116,59 @@ describe('kernel connection', () => {
     });
   });
 
-  it('test close stops the active keepalive', () => {
-    vi.spyOn(networksStore, 'setIsConnecting').mockImplementation(() => {});
-    vi.spyOn(networksStore, 'setIsConnected').mockImplementation(() => {});
-    vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
-    const mockStopKeepalive = vi.spyOn(networkFile, 'stopKeepalive').mockImplementation(() => {});
+  describe('a connection that closed on its own', () => {
+    const closeQuietly = () => {
+      vi.spyOn(networksStore, 'setIsConnecting').mockImplementation(() => {});
+      vi.spyOn(networksStore, 'setIsConnected').mockImplementation(() => {});
+      vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
+      new Kernel({ type: 'close' }).handle();
+    };
 
-    new Kernel({ type: 'close' }).handle();
+    it('stops the keepalive and the watchdog', () => {
+      const stopTimers = vi.spyOn(networkFile, 'stopConnectionTimers');
 
-    expect(mockStopKeepalive).toHaveBeenCalled();
+      closeQuietly();
+
+      expect(stopTimers).toHaveBeenCalledOnce();
+    });
+
+    it('lets network decide on reconnecting', () => {
+      const reconnect = vi.spyOn(networkFile, 'reconnectUnlessServerClosed').mockImplementation(() => {});
+
+      closeQuietly();
+
+      expect(reconnect).toHaveBeenCalledOnce();
+    });
+
+    it('stops the timers of a failed reconnect attempt without starting another cycle', () => {
+      vi.spyOn(networkFile, 'getIsReconnecting').mockImplementation(() => true);
+      vi.spyOn(networkFile, 'handleReconnectFailure').mockImplementation(() => {});
+      const stopTimers = vi.spyOn(networkFile, 'stopConnectionTimers');
+      const reconnect = vi.spyOn(networkFile, 'reconnectUnlessServerClosed').mockImplementation(() => {});
+
+      closeQuietly();
+
+      expect(stopTimers).toHaveBeenCalledOnce();
+      expect(reconnect).not.toHaveBeenCalled();
+    });
+
+    it('ends the IRC session', () => {
+      vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => false);
+      const endSession = vi.spyOn(sessionFile, 'endIrcSession');
+
+      closeQuietly();
+
+      expect(endSession).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the IRC session a gateway can resume', () => {
+      vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => true);
+      const endSession = vi.spyOn(sessionFile, 'endIrcSession');
+
+      closeQuietly();
+
+      expect(endSession).not.toHaveBeenCalled();
+    });
   });
 
   it('test close', () => {
@@ -213,9 +270,8 @@ describe('kernel connection', () => {
     expect(mockSetIsConnecting).toBeCalledWith(true);
   });
 
-  it('test socket close during STS upgrade restores SASL credentials before reconnect', async () => {
-    vi.useFakeTimers();
-    const mockSetIsConnecting = vi.spyOn(networksStore, 'setIsConnecting').mockImplementation(() => {});
+  it('test close during STS upgrade schedules the TLS upgrade on the STS port', () => {
+    vi.spyOn(networksStore, 'setIsConnecting').mockImplementation(() => {});
     vi.spyOn(networksStore, 'getServer').mockImplementation(() => ({
       network: 'TestNetwork',
       servers: ['irc.test.com:6667'],
@@ -230,57 +286,11 @@ describe('kernel connection', () => {
     }));
     vi.spyOn(stsFile, 'incrementSTSRetries').mockImplementation(() => {});
     vi.spyOn(stsFile, 'hasExhaustedSTSRetries').mockImplementation(() => false);
-    const mockRestoreSaslCredentials = vi.spyOn(saslFile, 'restoreSaslCredentials').mockImplementation(async () => true);
-    const mockIrcConnectWithTLS = vi.spyOn(networkFile, 'ircConnectWithTLS').mockImplementation(() => {});
-
-    new Kernel({ type: 'close' }).handle(); // pending STS upgrade -> delegates to handleSocketClose
-
-    expect(mockSetIsConnecting).toBeCalledWith(true);
-
-    // Advance past the setTimeout delay (async because callback is async)
-    await vi.advanceTimersByTimeAsync(1000);
-
-    // SASL credentials should be restored before TLS reconnect
-    expect(mockRestoreSaslCredentials).toHaveBeenCalledTimes(1);
-    expect(mockIrcConnectWithTLS).toHaveBeenCalledTimes(1);
-
-    vi.useRealTimers();
-  });
-
-  it('test close during STS upgrade restores SASL credentials before reconnect', async () => {
-    vi.useFakeTimers();
-    const mockSetIsConnecting = vi.spyOn(networksStore, 'setIsConnecting').mockImplementation(() => {});
-    vi.spyOn(networksStore, 'setIsConnected').mockImplementation(() => {});
-    vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
-    vi.spyOn(stsFile, 'getPendingSTSUpgrade').mockImplementation(() => ({
-      host: 'irc.test.com',
-      port: 6697,
-      reason: 'sts_upgrade',
-    }));
-    vi.spyOn(stsFile, 'incrementSTSRetries').mockImplementation(() => {});
-    vi.spyOn(stsFile, 'hasExhaustedSTSRetries').mockImplementation(() => false);
-    vi.spyOn(networksStore, 'getServer').mockImplementation(() => ({
-      default: 0,
-      encoding: 'utf8',
-      network: 'test',
-      servers: ['irc.test.com'],
-    }));
-    vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'testNick');
-    const mockRestoreSaslCredentials = vi.spyOn(saslFile, 'restoreSaslCredentials').mockImplementation(async () => true);
-    const mockIrcConnectWithTLS = vi.spyOn(networkFile, 'ircConnectWithTLS').mockImplementation(() => {});
+    const mockScheduleSTSUpgrade = vi.spyOn(networkFile, 'scheduleSTSUpgrade').mockImplementation(() => {});
 
     new Kernel({ type: 'close' }).handle();
 
-    expect(mockSetIsConnecting).toBeCalledWith(true);
-
-    // Advance past the setTimeout delay (async because callback is async)
-    await vi.advanceTimersByTimeAsync(1000);
-
-    // SASL credentials should be restored before TLS reconnect
-    expect(mockRestoreSaslCredentials).toHaveBeenCalledTimes(1);
-    expect(mockIrcConnectWithTLS).toHaveBeenCalledTimes(1);
-
-    vi.useRealTimers();
+    expect(mockScheduleSTSUpgrade).toHaveBeenCalledExactlyOnceWith(6697, expect.any(Function));
   });
 
   it('test raw ERROR #1', () => {
@@ -318,6 +328,16 @@ describe('kernel connection', () => {
     expect(mockSetAddMessage).toHaveBeenCalledTimes(1);
     expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(expect.objectContaining({ message: 'Closing Link: [1.1.1.1] (Registration Timeout)' }));
     expect(mockSetAddMessageToAllChannels).toHaveBeenCalledTimes(1);
+  });
+
+  it('test raw ERROR marks the coming close as the server\'s, not one to reconnect after', () => {
+    vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
+    const expectServerClose = vi.spyOn(networkFile, 'expectServerClose');
+
+    new Kernel({ type: 'raw', line: 'ERROR :Closing Link: me[1.1.1.1] (Quit: bye)' }).handle();
+
+    expect(expectServerClose).toHaveBeenCalledOnce();
   });
 
   it('test raw ERROR skipped during STS upgrade', () => {

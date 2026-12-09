@@ -323,8 +323,7 @@ export const getOpenChannelNames = (): string[] => {
 };
 
 export const getChannelsToAutoJoin = (): string[] => {
-  const channels = getOpenChannelNames();
-  return channels.length > 0 ? channels : lastChannelsToAutoJoin;
+  return getOpenChannelNames();
 };
 
 export const getOpenDmNicks = (): string[] => {
@@ -549,16 +548,4 @@ export const isChannel = (channelName: string): boolean => {
 
 export const isPriv = (channelName: string): boolean => Boolean(channelName) && !isChannel(channelName);
 
-let lastChannelsToAutoJoin: string[] = [];
-
-export const setChannelsClearAll = (): void => {
-  lastChannelsToAutoJoin = getChannelsToAutoJoin();
-  clearAllTypingExpiry();
-  useChannelsStore.getState().setClearAll();
-};
-
-/** The channels kept for the next connection belong to another network */
-export const forgetChannelsToAutoJoin = (): void => {
-  lastChannelsToAutoJoin = [];
-};
 

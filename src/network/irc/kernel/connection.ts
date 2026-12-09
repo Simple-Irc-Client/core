@@ -1,14 +1,16 @@
 import i18next from '@/app/i18n';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
+import { startCapNegotiation } from '@/network/irc/capabilities';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
-import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
+import { toUsername } from '@/network/irc/helpers';
 import { forgetGatewaySession, hasGatewaySession, rememberGatewaySession, takeExpectedGatewayHello } from '@/network/irc/gatewaySession';
-import { clearSavedCredentials, getIsReconnecting, handleReconnectFailure, ircConnectWithTLS, ircJoinChannels, ircSendRawMessage, resetConnectionState, resetInactivityReconnectRetries, startKeepalive, stopKeepalive } from '@/network/irc/network';
-import { clearLabels } from '@/network/irc/labels';
+import { expectServerClose, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, reconnectUnlessServerClosed, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopConnectionTimers } from '@/network/irc/network';
+import { endIrcSession } from '@/network/irc/session';
 import { announcePresence } from '@/network/irc/preAway';
 import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRegain';
-import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent, restoreSaslCredentials } from '@/network/irc/sasl';
+import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent } from '@/network/irc/sasl';
+import { serviceMessage } from '@/network/irc/services';
 import { clearPendingSTSUpgrade, getPendingSTSUpgrade, hasExhaustedSTSRetries, incrementSTSRetries, resetSTSRetries } from '@/network/irc/sts';
 import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels } from '@features/channels/store/channels';
 import { resetDmPresenceSubscription, subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
@@ -35,8 +37,6 @@ export const handleError = (eventLine: string): void => {
 };
 
 export const handleConnect = (): void => {
-  clearChannelWhoRequests();
-  clearLabels();
   if (import.meta.env.DEV) {
     setAddChannel(DEBUG_CHANNEL, ChannelCategory.debug);
   }
@@ -49,6 +49,7 @@ export const handleConnect = (): void => {
   }
 
   // Registration starts only here for both transports; a second CAP negotiation caused "Registration Timeout"
+  startCapNegotiation();
   const nick = registrationNick();
   const serverPassword = getServer()?.serverPassword;
 
@@ -57,7 +58,7 @@ export const handleConnect = (): void => {
     ircSendRawMessage(`PASS ${serverPassword}`);
   }
   ircSendRawMessage(`NICK ${nick}`);
-  ircSendRawMessage(`USER ${nick} 0 * :${nick}`);
+  ircSendRawMessage(`USER ${toUsername(nick)} 0 * :${nick}`);
 };
 
 export const handleConnected = (): void => {
@@ -65,14 +66,13 @@ export const handleConnected = (): void => {
   setIsConnected(true);
   setConnectedTime(Math.floor(Date.now() / 1000));
 
-  // Friends re-subscribe once, at end of MOTD
+  // Friends re-subscribe and the channel list is asked for once, at end of MOTD
   resetFriendsSubscription();
   resetDmPresenceSubscription();
 
   startKeepalive();
 
   resetInactivityReconnectRetries();
-  clearSavedCredentials();
 
   clearPendingSTSUpgrade();
   resetSTSRetries();
@@ -82,7 +82,7 @@ export const handleConnected = (): void => {
   if (nickServCredentials) {
     if (getServer()?.bouncer === undefined) {
       markIdentifySent();
-      ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${nickServCredentials.account} ${nickServCredentials.password}`);
+      ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${nickServCredentials.account} ${nickServCredentials.password}`));
     }
     clearSaslCredentials();
   }
@@ -133,7 +133,7 @@ export const handleGatewayHello = (line: string): boolean => {
 
   // The gateway no longer had the session (expired, or the gateway restarted): register on this connection
   if (expected === 'resume') {
-    resetConnectionState();
+    endIrcSession();
     handleConnect();
   }
   return kind === 'SESSION';
@@ -146,7 +146,6 @@ export const handleResumed = (complete: boolean): void => {
 
   startKeepalive();
   resetInactivityReconnectRetries();
-  clearSavedCredentials();
 
   // Joins, parts or a peer's quit may be among the dropped lines
   if (!complete) {
@@ -177,7 +176,7 @@ export const handleResumed = (complete: boolean): void => {
 };
 
 export const handleDisconnected = (): void => {
-  stopKeepalive();
+  stopConnectionTimers();
 
   const stsUpgrade = getPendingSTSUpgrade();
   if (stsUpgrade) {
@@ -196,10 +195,9 @@ export const handleDisconnected = (): void => {
   setLagMs(undefined);
   clearAllTyping();
 
-  // Session keys are per IRC connection; one the gateway may resume keeps them until resetConnectionState says otherwise
+  // A connection the gateway may resume keeps its state until the reconnect learns whether it was resumed
   if (!hasGatewaySession()) {
-    endAllSessions();
-    clearIncomingState();
+    endIrcSession();
   }
 
   // MONITOR/WATCH dies with the socket, so stale presence can't be vouched for
@@ -214,6 +212,8 @@ export const handleDisconnected = (): void => {
     category: MessageCategory.info,
     color: MessageColor.info,
   });
+
+  reconnectUnlessServerClosed();
 };
 
 /** IRC socket close (not the WebSocket); drives the STS upgrade reconnect. */
@@ -242,10 +242,8 @@ export const handleSocketClose = (): void => {
 
     if (server && nick) {
       setIsConnecting(true);
-      setTimeout(async () => {
-        await restoreSaslCredentials();
-        ircConnectWithTLS(server, nick, stsUpgrade.port);
-      }, 1000);
+      // A failed attempt counts like a close: retried until the STS retries run out
+      scheduleSTSUpgrade(stsUpgrade.port, handleSocketClose);
     }
   }
 };
@@ -259,6 +257,7 @@ export const onError = (ctx: IrcContext): void => {
   if (getPendingSTSUpgrade()) {
     return;
   }
+  expectServerClose();
 
   setAddMessageToAllChannels({
     id: ctx.tags.msgid ?? uuidv4(),

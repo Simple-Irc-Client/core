@@ -1,6 +1,7 @@
 // A taken nick is not fought over: the client waits for it to free up, and only the user may ask services to free it
 
 import { ircSendCommand, ircSendRawMessage } from '@/network/irc/network';
+import { nickReclaimCommand, serviceMessage } from '@/network/irc/services';
 import { subscribeNicks, unsubscribeNicks } from '@features/monitor/subscribe';
 import { isFriend } from '@features/friends/friends';
 import { getOpenDmNicks } from '@features/channels/store/channels';
@@ -10,7 +11,7 @@ import { getCurrentChannelName, getCurrentNick, getIsConnected, getMonitorLimit,
 const MAX_ALTERNATIVE_SUFFIX = 3;
 
 // Without MONITOR or WATCH nothing says when services freed the nick; this is how long they usually take
-const GHOST_SETTLE_MS = 2000;
+const RECLAIM_SETTLE_MS = 2000;
 
 /** The nick to register with: the one the user chose, if the last connection had to do without it */
 export const registrationNick = (): string => getWantedNick() ?? getCurrentNick();
@@ -90,12 +91,12 @@ export const reclaimWantedNick = (): void => {
   if (wanted === undefined || !isWaiting()) {
     return;
   }
-  ircSendCommand(`PRIVMSG NickServ :GHOST ${wanted}`, { window: getCurrentChannelName() });
+  ircSendCommand(serviceMessage('NickServ', `${nickReclaimCommand()} ${wanted}`), { window: getCurrentChannelName() });
   if (getMonitorLimit() === 0 && getWatchLimit() === 0) {
     setTimeout(() => {
       if (isWaiting()) {
         ircSendRawMessage(`NICK ${wanted}`);
       }
-    }, GHOST_SETTLE_MS);
+    }, RECLAIM_SETTLE_MS);
   }
 };

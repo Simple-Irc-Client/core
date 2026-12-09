@@ -168,8 +168,11 @@ test.describe('Scroll behavior', () => {
   });
 
   test('switching channels resets scroll to bottom', async () => {
+    // Read before leaving it: a channel with more unread lines than fit opens at the new messages line instead
+    await page.getByRole('button', { name: otherChannel, exact: true }).click();
     sendLines(otherChannel, 'Other line');
-    // Sent after the other channel's lines, so they are in once these show
+    await expect(page.getByTestId('chat-log').getByText('Other line 40', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: channel, exact: true }).click();
     await fillLog('Earlier line');
     await scrollLogTo('top');
 

@@ -3,13 +3,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
-import { clearReadMarkers, getReadMarker, noteShownMessage } from '@/network/irc/readMarkers';
+import * as attentionFile from '@/runtime/attention';
+import { getReadMarker, noteShownMessage } from '@/network/irc/readMarkers';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networksStore from '@features/networks/store/networks';
 import { type Message, MessageCategory } from '@shared/types';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 const message = (id: string, time: string, fields: Partial<Message> = {}): Message => ({
   id,
@@ -40,8 +42,7 @@ describe('kernel ircv3/readmarker', () => {
   };
 
   beforeEach(() => {
-    clearReadMarkers();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['draft/read-marker']);
   });
 
@@ -91,6 +92,17 @@ describe('kernel ircv3/readmarker', () => {
 
     expect(mocks.setUnreadMessages).not.toHaveBeenCalled();
     expect(mocks.ircSendRawMessage).toHaveBeenCalledExactlyOnceWith('MARKREAD #current timestamp=2026-10-22T10:00:05.000Z');
+  });
+
+  it('counts the open window as unread from the marker while the app is in the background', () => {
+    const mocks = mockEnvironment([message('after', '2026-10-22T10:00:02.000Z', { target: '#current' })]);
+    vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(false);
+    noteShownMessage('#current', '2026-10-22T10:00:02.000Z');
+
+    handle(':ergo.test MARKREAD #current timestamp=2026-10-22T10:00:01.000Z');
+
+    expect(mocks.setUnreadMessages).toHaveBeenCalledExactlyOnceWith('#current', 1, false);
+    expect(mocks.ircSendRawMessage).not.toHaveBeenCalled();
   });
 
   it('accepts the timestamp as a trailing parameter', () => {

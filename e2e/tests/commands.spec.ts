@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, testTag } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
+import { CTCP, ctcpBody } from '../ctcp';
 
 let bot: IrcClient;
 let page: Page;
@@ -32,6 +33,26 @@ test.describe('Slash commands', () => {
 
     const chatLog = page.getByTestId('chat-log');
     await expect(chatLog.getByText('waves hello')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('/ping shows how long the server took to answer', async () => {
+    const messageInput = page.locator('#message-input');
+    await messageInput.fill('/ping');
+    await messageInput.press('Enter');
+
+    await expect(page.getByTestId('chat-log').getByText(/^Ping reply from \S+: \d+ ms$/)).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('/ping <nick> shows how long the user took to answer', async () => {
+    const ctcpPing = bot.waitForLine((line) => line.includes(`PRIVMSG ${bot.nick} :${CTCP}PING `));
+    const messageInput = page.locator('#message-input');
+    await messageInput.fill(`/ping ${bot.nick}`);
+    await messageInput.press('Enter');
+
+    const pingBody = ctcpBody(await ctcpPing);
+    bot.sendNotice(`cmd-tester-${tag}`, `${CTCP}${pingBody}${CTCP}`);
+
+    await expect(page.getByTestId('chat-log').getByText(new RegExp(`^Ping reply from ${bot.nick}: \\d+ ms$`))).toBeVisible({ timeout: 10_000 });
   });
 
   test('/nick changes nickname', async () => {

@@ -1,3 +1,5 @@
+import { get, set } from 'idb-keyval';
+
 // AES-GCM nonce: 96 bits, random per call, must never repeat under one key
 const IV_LENGTH = 12;
 
@@ -102,28 +104,62 @@ export async function decryptString(encryptedBase64: string): Promise<string> {
   return openBytes(cryptoKey, encryptedBase64);
 }
 
-// --- Persistent encryption (key stored in localStorage) ---
+// --- Persistent encryption ---
 
-const PERSISTENT_KEY_STORAGE = 'sic-ek';
+/** A live CryptoKey (structured clone) in IndexedDB: not extractable, so its bytes never exist in JS */
+const PERSISTENT_KEY_STORAGE = 'sic-persistent-key';
+/** Where the key used to be kept as plain base64, readable by anything that could read the passwords */
+const LEGACY_KEY_STORAGE = 'sic-ek';
 let persistentKey: Promise<CryptoKey> | null = null;
 
 const importAesKey = (base64Key: string): Promise<CryptoKey> =>
   crypto.subtle.importKey('raw', base64ToBytes(base64Key).buffer as ArrayBuffer, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 
+const generateAesKey = (): Promise<CryptoKey> =>
+  crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+
 const loadPersistentKey = async (): Promise<CryptoKey> => {
-  const stored = localStorage.getItem(PERSISTENT_KEY_STORAGE);
-  if (stored) {
-    try {
-      return await importAesKey(stored);
-    } catch (error) {
-      // What a damaged key sealed can't be opened anyway; keeping it would fail every save
-      console.warn('[encryption] stored key unusable, replacing it:', error);
-    }
+  // A failed read rejects: a new key would make every saved password unreadable
+  const stored: unknown = await get(PERSISTENT_KEY_STORAGE);
+  if (stored instanceof CryptoKey) {
+    return stored;
   }
 
-  const base64Key = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
-  localStorage.setItem(PERSISTENT_KEY_STORAGE, base64Key);
-  return importAesKey(base64Key);
+  return (await moveLegacyKey()) ?? createPersistentKey();
+};
+
+/** The key an older version left in localStorage, moved to IndexedDB, so what it sealed still opens */
+const moveLegacyKey = async (): Promise<CryptoKey | undefined> => {
+  const legacy = localStorage.getItem(LEGACY_KEY_STORAGE);
+  if (legacy === null) {
+    return undefined;
+  }
+
+  let key: CryptoKey;
+  try {
+    key = await importAesKey(legacy);
+  } catch (error) {
+    // What a damaged key sealed can't be opened anyway; keeping it would fail every save
+    console.warn('[encryption] stored key unusable, replacing it:', error);
+    localStorage.removeItem(LEGACY_KEY_STORAGE);
+    return undefined;
+  }
+
+  try {
+    await set(PERSISTENT_KEY_STORAGE, key);
+    localStorage.removeItem(LEGACY_KEY_STORAGE);
+  } catch (error) {
+    // Left where it is: the saved passwords keep opening, and the move is tried again next time
+    console.warn('[encryption] could not move the key to IndexedDB:', error);
+  }
+  return key;
+};
+
+/** Rejects when the key can't be kept: a password sealed under it would not open after a reload */
+const createPersistentKey = async (): Promise<CryptoKey> => {
+  const key = await generateAesKey();
+  await set(PERSISTENT_KEY_STORAGE, key);
+  return key;
 };
 
 // One load for every caller, or two at once could each store a key of their own; a failed load is tried again
@@ -134,11 +170,6 @@ const getPersistentKey = (): Promise<CryptoKey> => {
   });
   return persistentKey;
 };
-
-/** Key in localStorage['sic-ek']. */
-export async function initPersistentEncryption(): Promise<void> {
-  await getPersistentKey();
-}
 
 export async function encryptPersistent(data: string): Promise<string> {
   return sealBytes(await getPersistentKey(), data);

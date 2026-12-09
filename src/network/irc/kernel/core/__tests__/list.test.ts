@@ -7,9 +7,16 @@ import * as networksStore from '@features/networks/store/networks';
 import * as channelsFile from '@features/channels/store/channels';
 import * as channelListFile from '@features/channels/store/channelList';
 import * as networkFile from '@/network/irc/network';
-import { DEBUG_CHANNEL } from '@/config/config';
+import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
-import { setTestSlice } from '@/test/networks';
+import { setTestSlice, testSlice } from '@/test/networks';
+import { MessageCategory } from '@shared/types';
+
+const captureMessage = vi.fn();
+vi.mock('@sentry/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/react')>()),
+  captureMessage: (...args: unknown[]) => captureMessage(...args),
+}));
 
 describe('kernel core/list', () => {
   setupKernelTest();
@@ -207,6 +214,92 @@ describe('kernel core/list', () => {
 
       expect(mockSetAddChannelToList).not.toHaveBeenCalled();
       expect(mockSetAddMessage).toHaveBeenCalledTimes(2); // debug + regular notice
+    });
+  });
+
+  describe('RPL_TRYAGAIN (263)', () => {
+    const RATE_LIMITED = 'This command could not be completed because it has been used recently, and is rate-limited.';
+    const RATE_LIMITED_PL = 'Ta komenda była użyta zbyt niedawno i jest ograniczona. Spróbuj ponownie za chwilę';
+
+    const startWaitingForList = (): void => {
+      setTestSlice(channelListFile.useChannelListStore, { channels: [], finished: false, refusal: undefined, alisMode: false });
+    };
+
+    it('ends the wait for a rate-limited LIST with the server\'s reason', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: `:uranium.libera.chat 263 afp LIST :${RATE_LIMITED}` }).handle();
+
+      expect(testSlice(channelListFile.useChannelListStore)).toMatchObject({ finished: true, refusal: RATE_LIMITED_PL });
+    });
+
+    it('still shows the reply in Status for a rate-limited LIST', () => {
+      const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: `:uranium.libera.chat 263 afp LIST :${RATE_LIMITED}` }).handle();
+
+      expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ target: STATUS_CHANNEL, message: `LIST: ${RATE_LIMITED_PL}` }));
+    });
+
+    it('keeps a reason in the server\'s own words when its text is not a known one', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: ':irc.example 263 afp list :Server load is temporarily too heavy. Please wait a while and try again.' }).handle();
+
+      expect(testSlice(channelListFile.useChannelListStore)).toMatchObject({
+        finished: true,
+        refusal: 'Server load is temporarily too heavy. Please wait a while and try again.',
+      });
+    });
+
+    it('leaves the channel list waiting when another command is rate-limited', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: `:uranium.libera.chat 263 afp WHO :${RATE_LIMITED}` }).handle();
+
+      expect(testSlice(channelListFile.useChannelListStore)).toMatchObject({ finished: false, refusal: undefined });
+    });
+  });
+
+  describe('ERR_UNKNOWNERROR (400)', () => {
+    const BOUNCER_REFUSAL = 'Cannot interact with channels and users on the bouncer connection. Did you mean to use a specific network?';
+    const REFUSED_LIST = `@simpleircclient.com/seq=24 :193.58.122.24 400 * LIST :${BOUNCER_REFUSAL}`;
+
+    const startWaitingForList = (): void => {
+      setTestSlice(channelListFile.useChannelListStore, { channels: [], finished: false, refusal: undefined, alisMode: false });
+    };
+
+    it('ends the wait for a refused LIST with the server\'s reason', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: REFUSED_LIST }).handle();
+
+      expect(testSlice(channelListFile.useChannelListStore)).toMatchObject({ finished: true, refusal: BOUNCER_REFUSAL });
+    });
+
+    it('shows the refusal as an error, without reporting the numeric as unhandled', () => {
+      const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      captureMessage.mockClear();
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: REFUSED_LIST }).handle();
+
+      expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ message: `LIST: ${BOUNCER_REFUSAL}`, category: MessageCategory.error }));
+      expect(captureMessage).not.toHaveBeenCalled();
+    });
+
+    it('leaves the channel list waiting when another command fails', () => {
+      vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      startWaitingForList();
+
+      new Kernel({ type: 'raw', line: ':irc.example 400 afp WHO :Something went wrong' }).handle();
+
+      expect(testSlice(channelListFile.useChannelListStore)).toMatchObject({ finished: false, refusal: undefined });
     });
   });
 });

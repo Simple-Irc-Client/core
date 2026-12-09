@@ -16,19 +16,14 @@ vi.mock('@/config/config', () => ({
   isGatewayMode: () => true,
 }));
 
-const mockResetCapabilityState = vi.fn();
 vi.mock('../capabilities', () => ({
-  resetCapabilityState: () => mockResetCapabilityState(),
   isCapabilityEnabled: () => false,
 }));
 
 vi.mock('../sasl', () => ({
   setSaslCredentials: vi.fn(),
-  resetSaslState: vi.fn(),
-  clearSaslCredentials: vi.fn(),
-  saveSaslCredentialsForReconnect: vi.fn().mockResolvedValue(undefined),
+  forgetSessionCredentials: vi.fn(),
   restoreSaslCredentials: vi.fn().mockResolvedValue(true),
-  clearSavedCredentials: vi.fn(),
 }));
 
 const mockInitDirectWebSocket = vi.fn();
@@ -81,6 +76,8 @@ vi.mock('@/app/i18n', () => ({ default: { t: (key: string) => key } }));
 describe('network in gateway mode', () => {
   let network: typeof import('../network');
   let gatewaySession: typeof import('../gatewaySession');
+  let session: typeof import('../session');
+  const sessionEnded = vi.fn();
 
   const lastConnectParams = (): URLSearchParams => {
     const { websocketUrl } = mockInitDirectWebSocket.mock.calls.at(-1)?.[0] as { websocketUrl: string };
@@ -95,6 +92,9 @@ describe('network in gateway mode', () => {
     mockIsDirectConnected.mockReturnValue(true);
     network = await import('../network');
     gatewaySession = await import('../gatewaySession');
+    session = await import('../session');
+    sessionEnded.mockClear();
+    session.onIrcSessionEnded(sessionEnded);
   });
 
   afterEach(() => {
@@ -119,13 +119,15 @@ describe('network in gateway mode', () => {
 
     expect(lastConnectParams().get('resume')).toBe('token-1');
     expect(lastConnectParams().get('since')).toBe('12');
-    expect(mockResetCapabilityState).not.toHaveBeenCalled();
+    expect(sessionEnded).not.toHaveBeenCalled();
     expect(mockSendDirectRaw).not.toHaveBeenCalledWith(expect.stringMatching(/^QUIT/));
   });
 
   it('resumes a session moved to TLS by STS on the port it was upgraded to', async () => {
+    vi.useFakeTimers();
     settingsServer = plaintextServer;
-    network.ircConnectWithTLS(plaintextServer, 'tester', 6697);
+    network.scheduleSTSUpgrade(6697, vi.fn());
+    await vi.advanceTimersByTimeAsync(network.STS_UPGRADE_DELAY_MS);
     gatewaySession.rememberGatewaySession('token-1');
 
     await network.ircReconnect();
@@ -139,7 +141,7 @@ describe('network in gateway mode', () => {
     const sts = await import('../sts');
     network.ircConnect(server, 'tester');
 
-    network.resetConnectionState();
+    session.endIrcSession();
 
     expect(sts.getCurrentConnectionHost()).toBe('irc.test.net');
     expect(sts.isCurrentConnectionSecure()).toBe(true);
@@ -149,7 +151,7 @@ describe('network in gateway mode', () => {
     await network.ircReconnect();
 
     expect(lastConnectParams().get('session')).toBe('true');
-    expect(mockResetCapabilityState).toHaveBeenCalled();
+    expect(sessionEnded).toHaveBeenCalled();
   });
 
   it('quits the session on an explicit disconnect so the gateway does not keep it', () => {
@@ -174,8 +176,6 @@ describe('network in gateway mode', () => {
 
   it('keeps per-connection state over an inactivity reconnect that can resume the session', async () => {
     vi.useFakeTimers();
-    const tornDown = vi.fn();
-    network.onConnectionTornDown(tornDown);
     network.ircConnect(server, 'tester');
     gatewaySession.rememberGatewaySession('token-1');
 
@@ -183,18 +183,16 @@ describe('network in gateway mode', () => {
     await vi.advanceTimersByTimeAsync(120_000);
 
     expect(mockDisconnectDirect).toHaveBeenCalled();
-    expect(tornDown).not.toHaveBeenCalled();
+    expect(sessionEnded).not.toHaveBeenCalled();
   });
 
   it('tears per-connection state down on an inactivity reconnect without a session', async () => {
     vi.useFakeTimers();
-    const tornDown = vi.fn();
-    network.onConnectionTornDown(tornDown);
 
     network.resetInactivityTimeout();
     await vi.advanceTimersByTimeAsync(120_000);
 
-    expect(tornDown).toHaveBeenCalled();
+    expect(sessionEnded).toHaveBeenCalled();
   });
 
   it('ends the session a reloaded page left behind', () => {

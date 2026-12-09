@@ -80,7 +80,7 @@ const { handleE2eeCtcp, clearIncomingState } = await import('../incoming');
 const sessionModule = await import('../session');
 const { resetSessionModuleForTests, acceptIncomingOffer } = sessionModule;
 const { getSessionState, removeSession, E2eeState } = await import('../store/e2ee');
-const { parseCtcpFrame, BodyKind } = await import('../protocol');
+const { parseCtcpFrame, BodyKind, PROTOCOL_VERSION } = await import('../protocol');
 const { useE2eePinsStore } = await import('../store/pins');
 
 const CTCP = '\x01';
@@ -175,7 +175,7 @@ describe('e2ee incoming CTCP handling', () => {
       const handled = handleE2eeCtcp({
         nick: 'bob',
         target: 'me',
-        ctcpContent: 'SIC-E2EE OFFER 1 aWQ= ZXBo',
+        ctcpContent: `SIC-E2EE OFFER ${PROTOCOL_VERSION} aWQ= ZXBo`,
         source: 'privmsg',
       });
       await flush();
@@ -199,7 +199,7 @@ describe('e2ee incoming CTCP handling', () => {
       handleE2eeCtcp({
         nick: 'bob',
         target: 'me',
-        ctcpContent: `SIC-E2EE OFFER 1 ${offer.identityKeyB64} ${offer.ephemeralKeyB64}`,
+        ctcpContent: `SIC-E2EE OFFER ${PROTOCOL_VERSION} ${offer.identityKeyB64} ${offer.ephemeralKeyB64}`,
         source: 'privmsg',
       });
       await until(() => getSessionState('bob') === E2eeState.incoming);

@@ -2,9 +2,10 @@ import { get, set, del } from 'idb-keyval';
 import { type NetworkId } from '@features/networks/networkId';
 
 const WRITE_DEBOUNCE_MS = 2000;
+const MAX_WRITE_DELAY_MS = 10_000;
 
 export interface NetworkStorage<Saved> {
-  /** What was saved for the network; nothing when unreadable too */
+  /** What was saved for the network; rejects when it cannot be read, as nothing saved would let the next save replace it */
   load: (networkId: NetworkId) => Promise<Saved | undefined>;
   /** Like load, for a key an older version saved under */
   loadKey: (key: string) => Promise<Saved | undefined>;
@@ -18,13 +19,7 @@ export interface NetworkStorage<Saved> {
 }
 
 const readKey = async <Saved>(key: string): Promise<Saved | undefined> => {
-  let raw: unknown;
-  try {
-    raw = await get(key);
-  } catch {
-    // Private browsing or no IndexedDB: the app works without what was saved
-    return undefined;
-  }
+  const raw: unknown = await get(key);
   if (typeof raw !== 'string') {
     return undefined;
   }
@@ -43,6 +38,7 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
   const keyOf = (networkId: NetworkId): string => `${baseName}:${networkId}`;
   const pendingValues = new Map<string, Saved>();
   const pendingWrites = new Map<string, ReturnType<typeof setTimeout>>();
+  const firstPendingAt = new Map<string, number>();
 
   const write = async (key: string, value: Saved): Promise<void> => {
     let encoded: string;
@@ -56,8 +52,9 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
 
     try {
       await set(key, encoded);
-    } catch {
+    } catch (error) {
       // Private browsing or quota exceeded: the app works without persistence
+      console.warn('Failed to persist state:', error);
     }
   };
 
@@ -65,6 +62,7 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
     clearTimeout(pendingWrites.get(key));
     pendingWrites.delete(key);
     pendingValues.delete(key);
+    firstPendingAt.delete(key);
   };
 
   // Fire-and-forget: it also runs during page teardown
@@ -101,7 +99,11 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
       const key = keyOf(networkId);
       pendingValues.set(key, value);
       clearTimeout(pendingWrites.get(key));
-      pendingWrites.set(key, setTimeout(() => flush(key), WRITE_DEBOUNCE_MS));
+      const firstPending = firstPendingAt.get(key) ?? Date.now();
+      firstPendingAt.set(key, firstPending);
+      // Changes that never pause for the debounce still reach disk every MAX_WRITE_DELAY_MS
+      const delay = Math.min(WRITE_DEBOUNCE_MS, firstPending + MAX_WRITE_DELAY_MS - Date.now());
+      pendingWrites.set(key, setTimeout(() => flush(key), Math.max(0, delay)));
     },
     saveNow: (networkId: NetworkId, value: Saved): Promise<void> => {
       const key = keyOf(networkId);
@@ -113,8 +115,8 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
       cancel(key);
       try {
         await del(key);
-      } catch {
-        // Same as a failed write
+      } catch (error) {
+        console.warn('Failed to remove persisted state:', error);
       }
     },
     dispose: (): void => {
@@ -127,6 +129,7 @@ export const createNetworkStorage = <Saved>(baseName: string): NetworkStorage<Sa
       }
       pendingWrites.clear();
       pendingValues.clear();
+      firstPendingAt.clear();
     },
   };
 };

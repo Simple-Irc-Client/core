@@ -1,16 +1,17 @@
 import { useTranslation } from 'react-i18next';
 import { UserX } from 'lucide-react';
+import { useActiveSession } from '@features/networks/store/networks';
 import { forgetWantedNick, reclaimWantedNick } from '../nickRegain';
-import { isSameName, useActiveSession } from '@features/networks/store/networks';
+import { useIsOnAlternativeNick } from '../useIsOnAlternativeNick';
 
 /** While connected under another nick than the one chosen: waits for it, or the user frees it or settles */
 const NickRegainBanner = () => {
   const { t } = useTranslation();
-  const isConnected = useActiveSession((session) => session.isConnected);
   const nick = useActiveSession((session) => session.nick);
   const wantedNick = useActiveSession((session) => session.wantedNick);
+  const isOnAlternativeNick = useIsOnAlternativeNick();
 
-  if (!isConnected || wantedNick === undefined || isSameName(wantedNick, nick)) {
+  if (!isOnAlternativeNick) {
     return null;
   }
 

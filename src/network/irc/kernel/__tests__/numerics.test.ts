@@ -5,10 +5,12 @@ import * as channelsFile from '@features/channels/store/channels';
 import * as settingsFile from '@features/settings/store/settings';
 import * as networksStore from '@features/networks/store/networks';
 import * as usersFile from '@features/users/store/users';
+import { requestChannelWho } from '@/network/irc/kernel/core/who';
 import * as networkFile from '@/network/irc/network';
 import { MessageCategory } from '@shared/types';
 import '@/app/i18n';
 import { setTestSession } from '@/test/networks';
+import { defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
 
 const handle = (line: string): void => {
   new Kernel({ type: 'raw', line }).handle();
@@ -112,49 +114,36 @@ describe('dedicated numeric handlers', () => {
   });
 
   describe('354 RPL_WHOSPCRPL', () => {
-    beforeEach(() => {
-      vi.spyOn(usersFile, 'getHasUser').mockImplementation(() => true);
-      vi.spyOn(usersFile, 'setUserHost').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserRealname').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserAway').mockImplementation(() => {});
-    });
+    /** What our WHO on #chan learned from `reply`, once the WHO has ended */
+    const whoUsersFrom = (reply: string): unknown => {
+      vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
+      const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
+      requestChannelWho('#chan');
+      handle(reply);
+      handle(':ergo.test 315 me #chan :End of WHO list');
+      return mockSetWhoUsers.mock.calls[0]?.[0];
+    };
 
     it('sets the account of a logged-in user', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice H alice_acc :Alice');
-
-      expect(mockSetUserAccount).toHaveBeenCalledWith('alice', 'alice_acc');
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice H alice_acc :Alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: 'alice_acc' })]);
     });
 
     it('clears the account when the user is not logged in', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice H 0 :Alice');
-
-      expect(mockSetUserAccount).toHaveBeenCalledWith('alice', null);
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice H 0 :Alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: null })]);
     });
 
-    it('sets realname and away for a user it adds', () => {
-      vi.spyOn(usersFile, 'getHasUser').mockImplementation(() => false);
-      const mockSetAddUser = vi.spyOn(usersFile, 'setAddUser').mockImplementation(() => {});
-      const mockSetUserRealname = vi.spyOn(usersFile, 'setUserRealname').mockImplementation(() => {});
-      const mockSetUserAway = vi.spyOn(usersFile, 'setUserAway').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
+    it('takes realname, away state and channel modes from the reply', () => {
+      vi.spyOn(networksStore, 'getUserModes').mockReturnValue(defaultUserModes);
 
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice G@ 0 :Alice Example');
-
-      expect(mockSetAddUser).toHaveBeenCalledWith(expect.objectContaining({ nick: 'alice' }));
-      expect(mockSetUserRealname).toHaveBeenCalledWith('alice', 'Alice Example');
-      expect(mockSetUserAway).toHaveBeenCalledWith('alice', true);
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice G@ 0 :Alice Example'))
+        .toEqual([expect.objectContaining({ nick: 'alice', channel: '#chan', flags: ['@'], realname: 'Alice Example', isAway: true })]);
     });
 
     it('does not set an account when the reply is truncated', () => {
-      const mockSetUserAccount = vi.spyOn(usersFile, 'setUserAccount').mockImplementation(() => {});
-
-      handle(':ergo.test 354 me 152 #chan ~u host ergo.test alice');
-
-      expect(mockSetUserAccount).not.toHaveBeenCalled();
+      expect(whoUsersFrom(':ergo.test 354 me 152 #chan ~u host ergo.test alice'))
+        .toEqual([expect.objectContaining({ nick: 'alice', account: undefined })]);
     });
   });
 
@@ -218,6 +207,44 @@ describe('dedicated numeric handlers', () => {
     });
   });
 
+  describe('480 ERR_DELAYED', () => {
+    it('shows Bahamut\'s talk delay as an error in that channel\'s window, translated', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation((name) => name === '#chan');
+
+      handle(':atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #chan');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: '#chan',
+        message: 'Poczekaj 10 s, zanim napiszesz na #chan',
+        category: MessageCategory.error,
+      });
+    });
+
+    it('shows Bahamut\'s talk delay in the current window when that channel is not open', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => false);
+
+      handle(':atw.hu.eu.dal.net 480 mynick :You need to wait 10 seconds before being able to talk in #chan');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current', category: MessageCategory.error });
+    });
+
+    it('shows UnrealIRCd\'s join throttle as an error in the current window, translated', () => {
+      handle(':server 480 mynick #chan :Cannot join channel (+j) - throttle exceeded, try again later');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: '#current',
+        message: '#chan: Nie możesz dołączyć do kanału (+j): zbyt wiele wejść, spróbuj później',
+        category: MessageCategory.error,
+      });
+    });
+
+    it('keeps a server\'s own wording', () => {
+      handle(':server 480 mynick #chan :Slow down');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current', message: '#chan: Slow down', category: MessageCategory.error });
+    });
+  });
+
   it('931 shows the anti-spambot notice sent on connect as info in Status', () => {
     handle(':hulk.sad.cinemageddon.net 931 rw :Malicious bots, spammers, and other automated systems of dubious origin are NOT welcome here.');
 
@@ -243,6 +270,43 @@ describe('dedicated numeric handlers', () => {
       handle(':server 486 mynick alice :You must log in with services to message this user');
 
       expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current' });
+    });
+  });
+
+  describe('716 RPL_TARGUMODEG / 717 RPL_TARGNOTIFY', () => {
+    it.each([
+      ['hybrid', 'is in +g mode (server side ignore)'],
+      ['solanum', 'is in +g mode (server-side ignore.)'],
+    ])('716 shows the undelivered message as an error in the open DM window, translated from %s', (_server, text) => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation((name) => name === 'alice');
+
+      handle(`:irc.uworld.se 716 mynick alice :${text}`);
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: 'alice',
+        message: 'alice: nie przyjmuje od ciebie prywatnych wiadomości (+g); wiadomość nie została dostarczona',
+        category: MessageCategory.error,
+      });
+    });
+
+    it('717 shows the notification as info in the open DM window, translated', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation((name) => name === 'alice');
+
+      handle(':irc.uworld.se 717 mynick alice :has been informed that you messaged them.');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({
+        target: 'alice',
+        message: 'alice: dostał(a) powiadomienie o twojej próbie wysłania wiadomości',
+        category: MessageCategory.info,
+      });
+    });
+
+    it('keeps a server\'s own wording, in the current window when no DM is open', () => {
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => false);
+
+      handle(':server 716 mynick alice :is ignoring you');
+
+      expect(lastReply(mockSetAddMessage)).toMatchObject({ target: '#current', message: 'alice: is ignoring you', category: MessageCategory.error });
     });
   });
 

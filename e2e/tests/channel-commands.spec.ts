@@ -153,5 +153,7 @@ test.describe('Channel and general commands', () => {
 
     await quit;
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
+    // A lost connection would announce its first retry along with the close
+    await expect(page.getByText(/Connection lost - reconnecting/)).toHaveCount(0);
   });
 });

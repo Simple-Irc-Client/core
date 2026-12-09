@@ -1,5 +1,5 @@
 /**
- * A minimal SIC-E2EE v1 peer for end-to-end tests.
+ * A minimal SIC-E2EE v2 peer for end-to-end tests.
  *
  * This deliberately re-implements the protocol from its specification instead
  * of importing `src/features/e2ee/crypto.ts`. Sharing the implementation would
@@ -11,18 +11,18 @@
  *   - ECDH P-256 identity + ephemeral keys
  *   - ikm  = DH(ephI,ephR) ‖ DH(idI,ephR) ‖ DH(ephI,idR)
  *   - salt = SHA-256(spki(idI) ‖ spki(idR) ‖ spki(ephI) ‖ spki(ephR))
- *   - keys = HKDF-SHA256(ikm, salt, "sic-e2ee-v1 i2r" | "sic-e2ee-v1 r2i")
- *   - frame = base64(IV(12) ‖ AES-256-GCM(body, aad="sic-e2ee-v1"))
- *   - body  = "m"|"a" + text
+ *   - keys = HKDF-SHA256(ikm, salt, "sic-e2ee-v2 i2r" | "sic-e2ee-v2 r2i")
+ *   - frame = base64(IV(12) ‖ AES-256-GCM(body, aad="sic-e2ee-v2"))
+ *   - body  = counter + " " + ("m"|"a") + text, the counter counting the sender's messages of the session from 1
  */
 
 import { webcrypto } from 'node:crypto';
 
 const subtle = webcrypto.subtle;
 
-const PROTOCOL_LABEL = 'sic-e2ee-v1';
+const PROTOCOL_VERSION = '2';
+const PROTOCOL_LABEL = `sic-e2ee-v${PROTOCOL_VERSION}`;
 const MAX_CHUNK_CHARS = 320;
-export const CTCP = '\x01';
 
 const ECDH_PARAMS: EcKeyGenParams = { name: 'ECDH', namedCurve: 'P-256' };
 
@@ -70,6 +70,7 @@ const hkdf = async (ikm: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>,
 export interface PeerSession {
   sendKey: webcrypto.CryptoKey;
   recvKey: webcrypto.CryptoKey;
+  sentCount: number;
 }
 
 export type Role = 'initiator' | 'responder';
@@ -105,12 +106,12 @@ export class E2eePeer {
 
   /** The CTCP body for an OFFER (send as PRIVMSG). */
   offerFrame(): string {
-    return `SIC-E2EE OFFER 1 ${this.identity.publicKeyB64} ${this.ephemeral.publicKeyB64}`;
+    return `SIC-E2EE OFFER ${PROTOCOL_VERSION} ${this.identity.publicKeyB64} ${this.ephemeral.publicKeyB64}`;
   }
 
   /** The CTCP body for an ACCEPT (send as NOTICE). */
   acceptFrame(): string {
-    return `SIC-E2EE ACCEPT 1 ${this.identity.publicKeyB64} ${this.ephemeral.publicKeyB64}`;
+    return `SIC-E2EE ACCEPT ${PROTOCOL_VERSION} ${this.identity.publicKeyB64} ${this.ephemeral.publicKeyB64}`;
   }
 
   /** Derive the session from the peer's keys. */
@@ -137,7 +138,7 @@ export class E2eePeer {
     const i2r = await hkdf(ikm, salt, `${PROTOCOL_LABEL} i2r`);
     const r2i = await hkdf(ikm, salt, `${PROTOCOL_LABEL} r2i`);
 
-    this.session = isInitiator ? { sendKey: i2r, recvKey: r2i } : { sendKey: r2i, recvKey: i2r };
+    this.session = isInitiator ? { sendKey: i2r, recvKey: r2i, sentCount: 0 } : { sendKey: r2i, recvKey: i2r, sentCount: 0 };
   }
 
   /** Encrypt a message into one or more `SICE` CTCP bodies. */
@@ -146,11 +147,12 @@ export class E2eePeer {
       throw new Error('No session');
     }
 
+    this.session.sentCount += 1;
     const iv = webcrypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await subtle.encrypt(
       { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(PROTOCOL_LABEL) },
       this.session.sendKey,
-      new TextEncoder().encode(kind + text),
+      new TextEncoder().encode(`${this.session.sentCount} ${kind}${text}`),
     );
     const payload = toBase64(concat(iv, new Uint8Array(ciphertext)));
 
@@ -181,20 +183,15 @@ export class E2eePeer {
     );
 
     const decoded = new TextDecoder().decode(plaintext);
-    return { kind: decoded.slice(0, 1), text: decoded.slice(1) };
+    const body = decoded.slice(decoded.indexOf(' ') + 1);
+    return { kind: body.slice(0, 1), text: body.slice(1) };
   }
 }
 
-/** Extract the CTCP body from a raw IRC line, or null if it carries none. */
-export const ctcpBody = (line: string): string | null => {
-  const colon = line.indexOf(' :');
-  if (colon === -1) {
-    return null;
-  }
-  const trailing = line.slice(colon + 2);
-  return trailing.startsWith(CTCP) && trailing.endsWith(CTCP) && trailing.length > 1
-    ? trailing.slice(1, -1)
-    : null;
+/** The keys of an OFFER or ACCEPT CTCP body in the current protocol version, or null when it is not one. */
+export const handshakeKeys = (verb: 'OFFER' | 'ACCEPT', body: string | null): { identityKeyB64: string; ephemeralKeyB64: string } | null => {
+  const match = new RegExp(`^SIC-E2EE ${verb} ${PROTOCOL_VERSION} (\\S+) (\\S+)$`).exec(body ?? '');
+  return match?.[1] !== undefined && match[2] !== undefined ? { identityKeyB64: match[1], ephemeralKeyB64: match[2] } : null;
 };
 
 /** Reassemble `SICE` frames; returns the full payload once the last chunk lands. */

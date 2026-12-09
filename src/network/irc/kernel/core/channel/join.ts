@@ -26,6 +26,8 @@ const ERR_BANNEDFROMCHAN = '474';
 const ERR_BADCHANNELKEY = '475';
 const ERR_BADCHANMASK = '476';
 const ERR_NEEDREGGEDNICK = '477';
+// Not a standard numeric: a server outside the common IRCds refuses a JOIN with it
+const ERR_ALREADYINCHANNEL = '927';
 
 // @msgid=oXhSn3eP0x5LlSJTX2SxJj-NXV6407yG5qKZnAWemhyGQ;time=2023-02-11T20:42:11.830Z :SIC-test!~SIC-test@D6D788C7.623ED634.C8132F93.IP JOIN #sic * :Simple Irc Client user
 // :mero-test!mero-test@LibraIRC-gd0.3t0.00m1ra.IP JOIN :#chat
@@ -124,6 +126,11 @@ export const onRaw477 = (ctx: IrcContext): void => {
   showJoinError(ctx, { text: 'You need a registered nick to join that channel.', key: 'kernel.477.you-need-a-registered-nick-to-join-that-channel' });
 };
 
+// :desktop-7nlcko7.local 927 mynick #home :Already in the channel.
+export const onRaw927 = (ctx: IrcContext): void => {
+  showJoinError(ctx, { text: 'Already in the channel.', key: 'kernel.927.already-in-channel' });
+};
+
 // :server 328 mynick #channel :https://channel-url.com
 export const onRaw328 = (ctx: IrcContext): void => {
   ctx.line.shift(); // my nick
@@ -197,4 +204,5 @@ export const handlers: IrcHandlers = {
   [ERR_CHANNELISFULL]: onRaw471,
   [ERR_BADCHANNELKEY]: onRaw475,
   [ERR_BADCHANMASK]: onRaw476,
+  [ERR_ALREADYINCHANNEL]: onRaw927,
 };

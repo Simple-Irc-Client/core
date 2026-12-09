@@ -8,7 +8,11 @@ let holder: IrcClient;
 let wanted: string;
 
 const banner = () => page.getByTestId('nick-regain-banner');
-const currentNick = () => page.locator('[data-avatar-button]');
+const userMenuNick = () => page.getByTestId('user-menu-nick');
+
+const PHONE_VIEWPORT = { width: 360, height: 740 };
+// Room for a few words beside the user menu and the pickers
+const MIN_PHONE_INPUT_WIDTH = 120;
 const persistedNick = async (): Promise<string | undefined> => (await readPersistedSession(page))?.nick;
 
 /** Resolves once the server has no one on `nick` any more */
@@ -57,6 +61,20 @@ test.describe('A nick in use', () => {
     await expect(page.getByTestId('chat-log').getByText(`${wanted} is already in use; connecting as ${wanted}_`)).toBeVisible();
   });
 
+  test('shows the alternative nick on the user menu', async () => {
+    await expect(userMenuNick()).toHaveText(`${wanted}_`);
+    await expect(page.locator('[data-avatar-button]')).toHaveAccessibleName(`User menu: ${wanted}_`);
+  });
+
+  test('leaves the alternative nick to the banner on a phone, to keep room to type', async () => {
+    await page.setViewportSize(PHONE_VIEWPORT);
+    await expect(banner()).toContainText(`You are ${wanted}_`);
+    await expect(userMenuNick()).toBeHidden();
+
+    const inputBox = await page.locator('#message-input').boundingBox();
+    expect(inputBox?.width).toBeGreaterThanOrEqual(MIN_PHONE_INPUT_WIDTH);
+  });
+
   test('takes the nick back by itself once the other session lets go of it', async () => {
     skipWithoutIrcv3('ngircd has neither MONITOR nor WATCH to tell when the nick is free');
     await expect(banner()).toBeVisible();
@@ -64,7 +82,7 @@ test.describe('A nick in use', () => {
     holder.disconnect();
 
     await expect(banner()).toBeHidden({ timeout: 15_000 });
-    await expect(page.getByTestId('users-sidebar').getByText(wanted, { exact: true }).or(currentNick())).toBeVisible();
+    await expect(userMenuNick()).toBeHidden();
     await expect.poll(persistedNick).toBe(wanted);
   });
 

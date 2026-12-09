@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import Users from '../Users';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
 import * as DrawersContext from '@/providers/DrawersContext';
 import { ChannelCategory } from '@shared/types';
@@ -66,17 +67,7 @@ describe('Users', () => {
       });
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({
-        users,
-        topic: '',
-        messages: [],
-        typing: [],
-        setUpdateTopic: vi.fn(),
-        setUpdateMessages: vi.fn(),
-        setUpdateUsers: vi.fn(),
-        setUpdateTyping: vi.fn(),
-        setClearAll: vi.fn(),
-      })
+      selector(currentStoreState({ users }))
     );
 
     vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue({
@@ -160,12 +151,7 @@ describe('Users', () => {
 
       render(<Users />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenUser'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();

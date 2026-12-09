@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Topic from '../Topic';
 import * as DrawersContext from '@/providers/DrawersContext';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as settingsStore from '@features/settings/store/settings';
 import * as networksStore from '@features/networks/store/networks';
 import * as usersStore from '@features/users/store/users';
@@ -78,7 +79,7 @@ describe('Topic', () => {
     });
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({ topic, messages: [], users: [], typing: [], setUpdateTopic: vi.fn(), setUpdateMessages: vi.fn(), setUpdateUsers: vi.fn(), setUpdateTyping: vi.fn(), setClearAll: vi.fn() })
+      selector(currentStoreState({ topic }))
     );
 
     mockStoreState({
@@ -263,6 +264,19 @@ describe('Topic', () => {
   });
 
   describe('Saving topic', () => {
+    it('should drop an unsaved edit when switching to a channel with the same topic', () => {
+      setupMocks({ topic: 'Shared Topic', currentChannelName: '#first', userFlags: ['o'] });
+      const { rerender } = render(<Topic />);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Meant for #first' } });
+
+      setupMocks({ topic: 'Shared Topic', currentChannelName: '#second', userFlags: ['o'] });
+      rerender(<Topic />);
+
+      expect(screen.getByRole('textbox')).toHaveValue('Shared Topic');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+    });
+
     it('should send TOPIC command when save button is clicked', () => {
       setupMocks({ topic: 'Original Topic', currentChannelName: '#mychannel', userFlags: ['o'] });
 

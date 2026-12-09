@@ -9,6 +9,7 @@ import { foldName } from '@shared/lib/caseMapping';
 import { type NetworkId } from '@features/networks/networkId';
 import { legacyChannelKeys } from '@features/networks/legacyStorage';
 import { getActiveNetworkId, getCurrentChannelName, isSameName, NO_NETWORK, useNetworksStore } from '@features/networks/store/networks';
+import { updateActiveSlice } from '@features/networks/store/networkSlices';
 import { NO_CHANNELS, useChannelsStore, type ChannelsSlice } from './channels';
 
 const CHANNELS_STORAGE = 'sic-channels';
@@ -17,6 +18,12 @@ const CHANNELS_VERSION = 3;
 interface SavedChannels {
   state: ChannelsSlice;
   version: number;
+}
+
+/** A network's windows as read from storage, and the older keys they were read from */
+interface LoadedWindows {
+  windows: ChannelsSlice | undefined;
+  adoptedKeys: string[];
 }
 
 // Merges legacy case-duplicate channels (#religie / #Religie). Folds with `ascii`, which is safe under every CASEMAPPING
@@ -72,6 +79,11 @@ export const toSavedChannels = (slice: ChannelsSlice): ChannelsSlice => ({
   openChannels: slice.openChannels.map((channel) => stripUnpersisted(channel)),
   openChannelsShortList: slice.openChannelsShortList,
 });
+
+/** The active network's windows as they are saved: what lasts only as long as the connection is dropped */
+export const keepSavedChannels = (): void => {
+  useChannelsStore.setState((state) => updateActiveSlice(state, toSavedChannels));
+};
 
 export const migrateChannels = (persisted: unknown, version: number): ChannelsSlice => {
   const state = persisted as ChannelsSlice;
@@ -158,15 +170,27 @@ export const startChannelsPersistence = (storage: NetworkStorage<SavedChannels> 
     return server === undefined ? [] : legacyChannelKeys(CHANNELS_STORAGE, server);
   };
 
-  /** An older version kept a network's windows per server of it; the first found is adopted */
-  const readLegacy = async (keys: string[]): Promise<SavedChannels | undefined> => {
+  /** An older version kept a network's windows per server of it: the windows of every key that can be read are adopted */
+  const readLegacy = async (keys: string[]): Promise<LoadedWindows> => {
+    const adoptedKeys: string[] = [];
+    let windows: ChannelsSlice | undefined;
     for (const key of keys) {
-      const legacy = await storage.loadKey(key);
-      if (legacy !== undefined) {
-        return legacy;
+      let legacy: SavedChannels | undefined;
+      try {
+        legacy = await storage.loadKey(key);
+      } catch (error) {
+        // Kept, to be adopted once it can be read
+        console.warn('Older saved windows could not be read:', error);
+        continue;
       }
+      if (legacy === undefined) {
+        continue;
+      }
+      adoptedKeys.push(key);
+      const migrated = migrateChannels(legacy.state, legacy.version);
+      windows = windows === undefined ? migrated : mergeLoadedChannels(windows, migrated);
     }
-    return undefined;
+    return { windows, adoptedKeys };
   };
 
   /** Only once the windows are saved under the network are the older keys dropped */
@@ -176,21 +200,28 @@ export const startChannelsPersistence = (storage: NetworkStorage<SavedChannels> 
   };
 
   const load = async (networkId: NetworkId): Promise<void> => {
-    const keys = legacyKeys(networkId);
-    const own = await storage.load(networkId);
-    const saved = own ?? (await readLegacy(keys));
+    let own: SavedChannels | undefined;
+    try {
+      own = await storage.load(networkId);
+    } catch (error) {
+      // Not marked loaded, so nothing is saved over the windows; the next activation tries again
+      console.warn('Saved windows could not be read:', error);
+      return;
+    }
+    const { windows, adoptedKeys } = own === undefined
+      ? await readLegacy(legacyKeys(networkId))
+      : { windows: migrateChannels(own.state, own.version), adoptedKeys: [] };
 
     loaded.add(networkId);
-    if (saved !== undefined) {
-      const savedChannels = migrateChannels(saved.state, saved.version);
+    if (windows !== undefined) {
       useChannelsStore.setState((state) => ({
-        byNetwork: { ...state.byNetwork, [networkId]: mergeLoadedChannels(savedChannels, state.byNetwork[networkId] ?? state.emptySlice) },
+        byNetwork: { ...state.byNetwork, [networkId]: mergeLoadedChannels(windows, state.byNetwork[networkId] ?? state.emptySlice) },
       }));
     }
     // Windows opened while loading would otherwise wait for their next change to be saved
     saveNetwork(networkId);
-    if (own === undefined && saved !== undefined) {
-      await moveFromLegacy(networkId, keys);
+    if (adoptedKeys.length > 0) {
+      await moveFromLegacy(networkId, adoptedKeys);
     }
     if (networkId === getActiveNetworkId()) {
       syncCurrentAfterLoad();

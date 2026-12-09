@@ -1,7 +1,8 @@
 // Leaving a network: what the connection taught goes, what belongs to the network stays with it
 
 import { ircDisconnect } from '@/network/irc/network';
-import { forgetChannelsToAutoJoin, setChannelsClearAll } from '@features/channels/store/channels';
+import { clearAllTyping } from '@features/channels/store/channels';
+import { keepSavedChannels } from '@features/channels/store/channelsPersistence';
 import { setChannelListClear } from '@features/channels/store/channelList';
 import { setCurrentClearAll } from '@features/chat/store/current';
 import { clearMonitorList } from '@features/monitor/store/monitor';
@@ -20,11 +21,12 @@ const clearConnectionData = (): void => {
   clearAllReplies();
 };
 
-/** Back to the wizard on the same network; its channels are joined again on the next connection */
+/** Back to the wizard on the same network; its windows stay, with their history, and are joined again on the next connection */
 export const resetAndGoToStart = (clearNick = false): void => {
   ircDisconnect();
 
-  setChannelsClearAll();
+  clearAllTyping();
+  keepSavedChannels();
   clearConnectionData();
   resetConnectionSession();
   resetWizardState();
@@ -40,7 +42,6 @@ export const changeServer = (): void => {
 
   clearConnectionData();
   resetConnectionSession();
-  forgetChannelsToAutoJoin();
   deactivateNetwork();
   resetWizardState();
   setWizardNick('');
@@ -50,6 +51,5 @@ export const changeServer = (): void => {
 export const switchToBouncerNetwork = (server: Server): void => {
   clearConnectionData();
   resetConnectionSession();
-  forgetChannelsToAutoJoin();
   activateNetwork(server, getCurrentNick());
 };

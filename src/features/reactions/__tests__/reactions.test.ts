@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasReacted, sendReaction, setReaction, withReaction } from '../reactions';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networksStore from '@features/networks/store/networks';
 import { type Message, MessageCategory, type Reaction } from '@shared/types';
+import { endIrcSession } from '@/network/irc/session';
 
 const message = (overrides: Partial<Message> = {}): Message => ({
   id: 'm1',
@@ -25,7 +26,7 @@ describe('reactions', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    resetCapabilityState();
+    endIrcSession();
   });
 
   describe('withReaction', () => {

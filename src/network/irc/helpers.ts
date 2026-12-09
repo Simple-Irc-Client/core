@@ -1,8 +1,9 @@
-import { defaultIRCPort, defaultMaxPermission } from '@/config/config';
+import { defaultIRCPort, defaultMaxPermission, defaultTlsIRCPort } from '@/config/config';
+import { splitHostPort } from './hostPort';
 import { type Server } from './servers';
 import { type UserMode, type Nick, type ParsedIrcRawMessage, type SingleServer, type ChannelMode } from '@shared/types';
 
-/** "host", "host:port", "+host" or "+host:port" ("+" = TLS; default ports 6667 / 6697). */
+/** "host", "host:port" or "[ipv6]:port", each optionally "+"-prefixed ("+" = TLS; default ports 6667 / 6697). */
 export const parseServer = (currentServer?: Server): SingleServer | undefined => {
   if (currentServer === undefined || currentServer.servers?.length === 0) {
     return undefined;
@@ -21,14 +22,9 @@ export const parseServer = (currentServer?: Server): SingleServer | undefined =>
     serverString = serverString.substring(1);
   }
 
-  let serverHost: string | undefined = serverString;
-  let serverPort: string | undefined = tls ? '6697' : `${defaultIRCPort}`;
+  const { host, port } = splitHostPort(serverString);
 
-  if (serverString.includes(':')) {
-    [serverHost, serverPort] = serverString.split(':', 2);
-  }
-
-  return { host: serverHost, port: Number.parseInt(serverPort || `${defaultIRCPort}`, 10), tls };
+  return { host, port: port ?? (tls ? defaultTlsIRCPort : defaultIRCPort), tls };
 };
 
 /** The reverse of unescapeTagValue, for tag values we send */
@@ -97,10 +93,21 @@ export const parseIrcRawMessage = (message: string): ParsedIrcRawMessage => {
   return { tags, sender, command, line };
 };
 
+// What every server takes in a username; nicks allow more (`|`, `[`, `^`…), which servers reject or rewrite
+const USERNAME_UNSAFE_CHARACTERS = /[^0-9A-Za-z_.-]/g;
+// For a nick with none of those characters left, e.g. one written only in another script
+const FALLBACK_USERNAME = 'user';
+
+/** The username sent at registration: the nick without the characters a username can't have */
+export const toUsername = (nick: string): string => nick.replace(USERNAME_UNSAFE_CHARACTERS, '') || FALLBACK_USERNAME;
+
 const IRC_SERVICES = new Set(['nickserv', 'chanserv', 'memoserv', 'hostserv', 'botserv', 'operserv', 'global', 'saslserv']);
 
+/** The service's nick in a target that may name its server too: NickServ@services.dal.net is NickServ */
+export const toServiceNick = (target: string): string => target.split('@', 1)[0] ?? target;
+
 /** Messages to services may carry passwords, so the client never shows its own copies of them. */
-export const isIrcService = (nick: string): boolean => IRC_SERVICES.has(nick.toLowerCase());
+export const isIrcService = (target: string): boolean => IRC_SERVICES.has(toServiceNick(target).toLowerCase());
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/g;

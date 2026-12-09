@@ -6,9 +6,11 @@ import { existChannel, isChannel, setAddChannel, setHasMention } from '@features
 import { subscribeDmPresence } from '@features/dmPresence/dmPresence';
 import { playHighlightSound } from '@features/sounds/sounds';
 import { plainText } from '@features/chat/spoilers';
+import { isWatching } from '@features/chat/watching';
 import { getHighlightWords } from '@features/settings/store/settings';
 import { containsHighlight } from '@shared/lib/highlight';
 import { ChannelCategory } from '@shared/types';
+import { E2eeState, getSessionState } from '@features/e2ee/store/e2ee';
 import { isSameName } from '@features/networks/store/networks';
 
 export interface Conversation {
@@ -32,6 +34,10 @@ export const resolveConversation = (nick: string, target: string, myNick: string
   };
 };
 
+/** A live message from the peer of an encrypted conversation that did not come encrypted */
+export const isOutsideEncryption = (ctx: IrcContext, { window, isDirect, isOwn }: Conversation): boolean =>
+  !ctx.isHistory && isDirect && !isOwn && getSessionState(window) === E2eeState.active;
+
 export const openConversationWindow = ({ window, isDirect }: Conversation): void => {
   if (!existChannel(window)) {
     setAddChannel(window, isDirect ? ChannelCategory.priv : ChannelCategory.channel);
@@ -46,21 +52,21 @@ export const mentionsMe = (text: string, myNick: string): boolean => containsHig
 export const isHighlight = ({ isDirect, isOwn }: Conversation, text: string, myNick: string): boolean =>
   !isOwn && (isDirect || mentionsMe(text, myNick));
 
-export const announceHighlight = ({ window, isDirect }: Conversation, nick: string, text: string, currentChannelName: string): void => {
-  if (window !== currentChannelName) {
+export const announceHighlight = ({ window, isDirect }: Conversation, nick: string, text: string): void => {
+  if (!isWatching(window)) {
     setHasMention(window);
   }
   playHighlightSound(window, isDirect);
   void notifyHighlight({ nick, target: window, message: plainText(text), isDirect });
 };
 
-export const trackReadPosition = (ctx: IrcContext, window: string, currentChannelName: string): void => {
+export const trackReadPosition = (ctx: IrcContext, window: string): void => {
   // Without server-time there is nothing to put in a read marker
   if (ctx.tags.time === undefined) {
     return;
   }
   noteShownMessage(window, ctx.tags.time);
-  if (!ctx.isHistory && isSameName(window, currentChannelName)) {
+  if (!ctx.isHistory && isWatching(window)) {
     markReadSoon(window);
   }
 };

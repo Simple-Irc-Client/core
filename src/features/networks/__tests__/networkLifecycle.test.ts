@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { ChannelCategory, MessageCategory } from '@shared/types';
+import { ChannelCategory, MessageCategory, type Message } from '@shared/types';
 import { ircDisconnect } from '@/network/irc/network';
-import { forgetChannelsToAutoJoin, getChannelsToAutoJoin, getChannel, setAddChannel, useChannelsStore } from '@features/channels/store/channels';
+import { getChannelsToAutoJoin, getChannel, getMessages, setAddChannel, setAddMessage, setTyping, useChannelsStore } from '@features/channels/store/channels';
 import { addMonitoredNick, getMonitoredUsers, useMonitorStore } from '@features/monitor/store/monitor';
 import { getReplyTo, setReplyTo } from '@features/replies/store/replyTo';
 import { getIsWizardCompleted, getWizardNick, setEncryptedPassword, getEncryptedPassword, setWizardCompleted, setWizardNick, useSettingsStore } from '@features/settings/store/settings';
@@ -17,6 +17,15 @@ vi.mock('@/network/irc/readMarkers', () => ({
   markRead: vi.fn(),
 }));
 
+const chatMessage = (id: string, extra: Partial<Message>): Message => ({
+  id,
+  message: id,
+  target: '#chat',
+  time: '2026-10-23T10:00:00.000Z',
+  category: MessageCategory.default,
+  ...extra,
+});
+
 const BOUNCER_SERVER = { ...TEST_SERVER, network: 'soju', bouncer: { account: 'alice', encryptedPassword: 'x' } };
 
 describe('network lifecycle', () => {
@@ -24,7 +33,6 @@ describe('network lifecycle', () => {
     resetNetworks();
     clearTestSlices(useChannelsStore);
     clearTestSlices(useMonitorStore);
-    forgetChannelsToAutoJoin();
     useSettingsStore.setState({ isWizardCompleted: true, wizardStep: 'channels', wizardNick: 'alice', serverPasswords: {} });
     connectTestNetwork(TEST_SERVER, 'alice');
     setIsConnected(true);
@@ -42,13 +50,26 @@ describe('network lifecycle', () => {
       expect(getActiveSession().isConnected).toBe(false);
     });
 
-    it('closes the windows, keeping the channels to join again', () => {
+    it('keeps the windows with their history, to join them again on the next connection', () => {
       setAddChannel('#chat', ChannelCategory.channel);
+      setAddMessage(chatMessage('plain', {}));
 
       resetAndGoToStart();
 
-      expect(getChannel('#chat')).toBeUndefined();
+      expect(getMessages('#chat').map((message) => message.id)).toEqual(['plain']);
       expect(getChannelsToAutoJoin()).toEqual(['#chat']);
+    });
+
+    it('keeps only what the windows save: encrypted messages and typing end with the connection', () => {
+      setAddChannel('#chat', ChannelCategory.channel);
+      setAddMessage(chatMessage('plain', {}));
+      setAddMessage(chatMessage('secret', { e2ee: 'ok' }));
+      setTyping('#chat', 'bob', 'active');
+
+      resetAndGoToStart();
+
+      expect(getMessages('#chat').map((message) => message.id)).toEqual(['plain']);
+      expect(getChannel('#chat')?.typing).toEqual([]);
     });
 
     it('keeps the nick typed in the wizard, unless asked to forget it', () => {

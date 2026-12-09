@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Server } from '../servers';
 import { type UserMode } from '@shared/types';
-import { calculateMaxPermission, escapeTagValue, parseChannel, parseIrcRawMessage, parseNick, parseServer, parseUserModes, unescapeTagValue } from '../helpers';
+import { calculateMaxPermission, escapeTagValue, isIrcService, parseChannel, parseIrcRawMessage, parseNick, parseServer, parseUserModes, toUsername, unescapeTagValue } from '../helpers';
 
 describe('helper tests', () => {
   const defaultUserModes = [
@@ -91,6 +91,28 @@ describe('helper tests', () => {
           servers: ['+irc.example.com:7000'],
         },
         { host: 'irc.example.com', port: 7000, tls: true },
+      ],
+      // IPv6 with port
+      [
+        {
+          default: 0,
+          encoding: 'utf8',
+          flags: 19,
+          network: 'test',
+          servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+        },
+        { host: '2a05:b0c6:5006:b75c::17', port: 48000, tls: false },
+      ],
+      // Bare IPv6, TLS with + prefix
+      [
+        {
+          default: 0,
+          encoding: 'utf8',
+          flags: 19,
+          network: 'test',
+          servers: ['+2a05:b0c6:5006:b75c::17'],
+        },
+        { host: '2a05:b0c6:5006:b75c::17', port: 6697, tls: true },
       ],
       // TLS from server config
       [
@@ -284,5 +306,30 @@ describe('helper tests', () => {
     expect(parseUserModes('(v)+')).toStrictEqual([{ symbol: '+', flag: 'v' }]);
     expect(parseUserModes('(x)')).toStrictEqual([]); // incorrect
     expect(parseUserModes('()*')).toStrictEqual([]); // incorrect
+  });
+  describe('toUsername', () => {
+    it('keeps a nick that is already a valid username', () => {
+      expect(toUsername('Josh_droid-2.0')).toBe('Josh_droid-2.0');
+    });
+
+    it('drops the characters nicks allow and usernames do not', () => {
+      expect(toUsername('josh|droid')).toBe('joshdroid');
+      expect(toUsername('[away]^nick`{}\\')).toBe('awaynick');
+    });
+
+    it('falls back to a fixed username when no character is left', () => {
+      expect(toUsername('|||')).toBe('user');
+      expect(toUsername('Влад')).toBe('user');
+    });
+  });
+
+  describe('isIrcService', () => {
+    it.each(['NickServ', 'chanserv', 'NickServ@services.dal.net'])('is true for %s', (target) => {
+      expect(isIrcService(target)).toBe(true);
+    });
+
+    it.each(['alice', '#NickServ', 'alice@services.dal.net', ''])('is false for %j', (target) => {
+      expect(isIrcService(target)).toBe(false);
+    });
   });
 });

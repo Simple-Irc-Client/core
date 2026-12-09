@@ -4,6 +4,7 @@ import {
   setAddChannelToList,
   setChannelListClear,
   setChannelListFinished,
+  setChannelListRefused,
   getChannelListSortedByAZ,
   getChannelListSortedByUsers,
 } from '../channelList';
@@ -14,6 +15,7 @@ describe('channelList store', () => {
     setTestSlice(useChannelListStore, {
       channels: [],
       finished: false,
+      refusal: undefined,
     });
   });
 
@@ -78,6 +80,22 @@ describe('channelList store', () => {
     it('should work on empty list', () => {
       setChannelListClear();
       expect(testSlice(useChannelListStore).channels.length).toBe(0);
+    });
+  });
+
+  describe('setChannelListRefused', () => {
+    it('should finish the list with the reason it was refused', () => {
+      setChannelListRefused('Rate-limited, try again later');
+
+      expect(testSlice(useChannelListStore)).toMatchObject({ finished: true, refusal: 'Rate-limited, try again later' });
+    });
+
+    it('should forget the refusal once a new list starts', () => {
+      setChannelListRefused('Rate-limited, try again later');
+
+      setChannelListClear();
+
+      expect(testSlice(useChannelListStore)).toMatchObject({ finished: false, refusal: undefined });
     });
   });
 

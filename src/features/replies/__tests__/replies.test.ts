@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { quoteLine, splitQuotedLines, replyTags } from '../replies';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import * as networksStore from '@features/networks/store/networks';
 import { type Message, MessageCategory } from '@shared/types';
+import { endIrcSession } from '@/network/irc/session';
 
 const message = (overrides: Partial<Message> = {}): Message => ({
   id: 'm1',
@@ -18,7 +19,7 @@ const message = (overrides: Partial<Message> = {}): Message => ({
 describe('replies', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    resetCapabilityState();
+    endIrcSession();
   });
 
   describe('replyTags', () => {

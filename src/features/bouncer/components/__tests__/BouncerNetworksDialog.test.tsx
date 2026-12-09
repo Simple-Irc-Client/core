@@ -2,10 +2,11 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import BouncerNetworksDialog from '../BouncerNetworksDialog';
 import * as bouncer from '@/network/irc/bouncer';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { type Server } from '@/network/irc/servers';
 import { clearBouncerNetworks, setBoundBouncerNetworkId, updateBouncerNetwork } from '@features/bouncer/store/bouncerNetworks';
 import { connectTestNetwork, setTestSession } from '@/test/networks';
+import { endIrcSession } from '@/network/irc/session';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -35,7 +36,7 @@ describe('BouncerNetworksDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearBouncerNetworks();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['soju.im/bouncer-networks', 'soju.im/bouncer-networks-notify']);
     connectTestNetwork(bouncerServer('1'));
     setTestSession({ isConnected: true });

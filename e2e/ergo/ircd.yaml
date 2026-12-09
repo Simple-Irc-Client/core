@@ -51,6 +51,8 @@ accounts:
         enabled: false
     skip-server-password: false
     login-via-pass-command: false
+    # Ergo's default: logins use SCRAM-SHA-256 where the client speaks it
+    advertise-scram: true
     require-sasl:
         enabled: false
     nick-reservation:

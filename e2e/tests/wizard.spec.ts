@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { fillTestServer, getServerPassword, readPersistedSession, skipBouncerAccount, testServerAddress, testTag } from '../helpers';
+import { APP_PORT, GATEWAY_APP_PORT } from '../global-setup';
 
 
 /** Fill in nick step and advance to the server step. */
@@ -17,6 +18,44 @@ const fillServerStepAndConnect = async (page: Page): Promise<void> => {
   await skipBouncerAccount(page);
 };
 
+// The dev servers' own sockets (HMR) are left alone: disturbing them reloads the page
+const APP_PORTS = new Set([String(APP_PORT), String(GATEWAY_APP_PORT)]);
+
+/**
+ * Holds the IRC server's lines back until the returned function releases them, so the wizard stays on
+ * "Connecting to server" for as long as the test looks at it instead of passing it before the test can.
+ */
+const holdServerLines = async (page: Page): Promise<() => void> => {
+  let isHeld = true;
+  const heldSends: (() => void)[] = [];
+  await page.routeWebSocket((url) => !APP_PORTS.has(url.port), (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (isHeld) {
+        heldSends.push(() => socket.send(message));
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  return () => {
+    isHeld = false;
+    for (const send of heldSends.splice(0)) {
+      send();
+    }
+  };
+};
+
+/** The IRC connections the page opens, passed through to the server */
+const recordServerConnections = async (page: Page): Promise<string[]> => {
+  const opened: string[] = [];
+  await page.routeWebSocket((url) => !APP_PORTS.has(url.port), (socket) => {
+    opened.push(socket.url());
+    socket.connectToServer();
+  });
+  return opened;
+};
+
 /** The connections the page opens, closed at once: a test of a real network then never leaves this machine */
 const refuseConnections = async (page: Page): Promise<string[]> => {
   const attempted: string[] = [];
@@ -31,8 +70,8 @@ test.describe('Wizard', () => {
   let bot: IrcClient;
   let tag: string;
 
-  test.beforeEach(async ({}, testInfo) => {
-    tag = testTag(testInfo);
+  test.beforeEach(async () => {
+    tag = testTag(test.info());
 
     bot = await createIrcClient(`wizardbot-${tag}`);
     await bot.join(`#welcome-${tag}`);
@@ -44,6 +83,7 @@ test.describe('Wizard', () => {
   });
 
   test('completes full wizard flow and reaches main page', async ({ page }) => {
+    const releaseServerLines = await holdServerLines(page);
     await page.goto('/');
 
     // Step 1: Nick
@@ -75,6 +115,7 @@ test.describe('Wizard', () => {
 
     // Step 3: Loading
     await expect(page.getByText('Connecting to server')).toBeVisible();
+    releaseServerLines();
     await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
 
     // Step 4: Channels list
@@ -88,6 +129,22 @@ test.describe('Wizard', () => {
     // Main page
     await expect(page.locator('#message-input')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: `#welcome-${tag}`, exact: true })).toBeVisible();
+  });
+
+  test('returning to the tab on the bouncer step does not connect behind it, so Skip connects once', async ({ page }) => {
+    const serverConnections = await recordServerConnections(page);
+    await page.goto('/');
+    await fillNickStep(page, `bouncer-tab-${tag}`);
+    await fillTestServer(page);
+    await page.getByLabel('Server password').fill(getServerPassword());
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByRole('heading', { name: 'Bouncer account' })).toBeVisible();
+
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByRole('button', { name: 'Skip' }).click();
+
+    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    expect(serverConnections).toHaveLength(1);
   });
 
   test('saves nick and server settings for reconnecting', async ({ page }) => {
@@ -175,6 +232,41 @@ test.describe('Wizard', () => {
 
     // "Go Back" button should be visible
     await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
+  });
+
+  test('a custom IPv6 WebSocket server is dialled at its bracketed address', async ({ page }) => {
+    const attempted = await refuseConnections(page);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `ipv6-${tag}`);
+    await page.getByLabel('Server address').fill('2a05:b0c6:5006:b75c::17');
+    await page.getByLabel('Port').clear();
+    await page.getByLabel('Port').fill('48000');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 15_000 });
+    expect(attempted).toContain('wss://[2a05:b0c6:5006:b75c::17]:48000/');
+    expect(pageErrors).toHaveLength(0);
+  });
+
+  test('a server address the browser cannot dial shows disconnected and Go Back button', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `invalid-url-${tag}`);
+    await page.getByLabel('Server address').fill('irc%example.com');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByText('Disconnected')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
+    expect(pageErrors).toHaveLength(0);
   });
 
   test('Go Back from failed connection returns to nick step', async ({ page }) => {

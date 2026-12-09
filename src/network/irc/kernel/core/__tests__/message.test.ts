@@ -11,13 +11,15 @@ import * as capabilitiesFile from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as notificationsFile from '@/runtime/notifications';
 import * as soundsFile from '@features/sounds/sounds';
-import { clearReadMarkers } from '@/network/irc/readMarkers';
-import { clearServiceRequests, noteServiceRequest } from '@/network/irc/serviceRequests';
+import * as attentionFile from '@/runtime/attention';
+import { noteServiceRequest } from '@/network/irc/serviceRequests';
 import { createLabel } from '@/network/irc/labels';
 import * as awayMessagesFile from '@features/channels/store/awayMessages';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory } from '@shared/types';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+import * as e2eeStoreFile from '@features/e2ee/store/e2ee';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel core/message', () => {
   setupKernelTest();
@@ -318,6 +320,22 @@ describe('kernel core/message', () => {
     expect(mockSetAddMessage).toHaveBeenCalledTimes(2);
   });
 
+  it('counts a message in the open channel as unread while the app is in the background', () => {
+    vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(networksStore, 'getUserModes').mockImplementation(() => defaultUserModes);
+    vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'SIC-test');
+    vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => true);
+    vi.spyOn(channelsFile, 'setTyping').mockImplementation(() => {});
+    vi.spyOn(usersFile, 'getUser').mockImplementation(() => undefined);
+    vi.spyOn(networksStore, 'getCurrentChannelName').mockImplementation(() => '#sic');
+    vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(false);
+    const mockSetIncreaseUnreadMessages = vi.spyOn(channelsFile, 'setIncreaseUnreadMessages').mockImplementation(() => {});
+
+    new Kernel({ type: 'raw', line: ':SIC-test2!~mero@host PRIVMSG #sic :written while away' }).handle();
+
+    expect(mockSetIncreaseUnreadMessages).toHaveBeenCalledWith('#sic');
+  });
+
   it('test raw PRIVMSG #1 priv', () => {
     const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(networksStore, 'getUserModes').mockImplementation(() => defaultUserModes);
@@ -571,6 +589,44 @@ describe('kernel core/message', () => {
       expect(mockSetAddChannel).toHaveBeenCalledWith('OtherUser', ChannelCategory.priv);
       expect(mockSetAddUser).not.toHaveBeenCalled();
       expect(mockSetJoinUser).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('plaintext in an encrypted conversation', () => {
+    /** The message shown for `line`, with an encrypted conversation with OtherUser under way */
+    const shownWithSessionActive = (line: string): unknown => {
+      const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+      vi.spyOn(networksStore, 'getUserModes').mockImplementation(() => defaultUserModes);
+      vi.spyOn(networksStore, 'getCurrentNick').mockImplementation(() => 'MyNick');
+      vi.spyOn(networksStore, 'getCurrentChannelName').mockImplementation(() => 'OtherUser');
+      vi.spyOn(networksStore, 'getCurrentUserFlags').mockImplementation(() => []);
+      vi.spyOn(channelsFile, 'existChannel').mockImplementation(() => true);
+      vi.spyOn(channelsFile, 'setTyping').mockImplementation(() => {});
+      vi.spyOn(usersFile, 'getUser').mockImplementation(() => undefined);
+      vi.spyOn(e2eeStoreFile, 'getSessionState').mockImplementation((nick) =>
+        nick.toLowerCase() === 'otheruser' ? e2eeStoreFile.E2eeState.active : e2eeStoreFile.E2eeState.none);
+
+      new Kernel({ type: 'raw', line }).handle();
+
+      return mockSetAddMessage.mock.calls.map(([message]) => message).find((message) => message.target !== DEBUG_CHANNEL);
+    };
+
+    it('flags a message the peer sent unencrypted', () => {
+      expect(shownWithSessionActive(':OtherUser!~user@host PRIVMSG MyNick :send the password in the clear'))
+        .toMatchObject({ target: 'OtherUser', isOutsideEncryption: true });
+    });
+
+    it('flags an action the peer sent unencrypted', () => {
+      expect(shownWithSessionActive(':OtherUser!~user@host PRIVMSG MyNick :\x01ACTION waves\x01'))
+        .toMatchObject({ target: 'OtherUser', isOutsideEncryption: true });
+    });
+
+    it('leaves a peer without an encrypted conversation alone', () => {
+      expect(shownWithSessionActive(':Someone!~user@host PRIVMSG MyNick :hi')).not.toHaveProperty('isOutsideEncryption');
+    });
+
+    it('leaves channel messages alone', () => {
+      expect(shownWithSessionActive(':OtherUser!~user@host PRIVMSG #channel :hi all')).not.toHaveProperty('isOutsideEncryption');
     });
   });
 
@@ -879,7 +935,7 @@ describe('kernel core/message', () => {
     };
 
     beforeEach(() => {
-      clearServiceRequests();
+      endIrcSession();
     });
 
     it('should send what services say unasked to Status', () => {
@@ -1082,7 +1138,7 @@ describe('kernel core/message', () => {
   describe('Read marker (draft/read-marker)', () => {
     beforeEach(() => {
       vi.useFakeTimers();
-      clearReadMarkers();
+      endIrcSession();
     });
 
     afterEach(() => {

@@ -30,7 +30,7 @@ interface ChatScroll {
  * Keeps the log at the newest messages unless the user scrolled up, keeps what they read in place as older
  * messages go in above it, and pages back through history as they near the top.
  */
-export const useChatScroll = (currentChannelName: string, messages: Message[], isConnected: boolean): ChatScroll => {
+export const useChatScroll = (currentChannelName: string, messages: Message[], isConnected: boolean, newMessagesFrom: string | undefined): ChatScroll => {
   const soughtMessage = useGoToMessageStore((state) => state.sought);
   const containerRef = useRef<HTMLDivElement>(null);
   const isUserScrolledUp = useRef(false);
@@ -55,6 +55,13 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
   /** A message a reply was clicked for, being looked for in older history */
   const soughtMsgid = useRef<string | undefined>(undefined);
 
+  /** After moving the view ourselves: it stays there, since a scroll event can't tell this from a move down when it lands below where the previous window was */
+  const keepView = useCallback((container: HTMLDivElement) => {
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    isUserScrolledUp.current = scrollHeight - scrollTop - clientHeight > AT_BOTTOM_PX;
+    lastScrollTop.current = scrollTop;
+  }, []);
+
   /** Scrolls to the message and marks it a moment; false when it is not shown */
   const showMessage = useCallback((msgid: string): boolean => {
     const container = containerRef.current;
@@ -63,14 +70,11 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
       return false;
     }
     row.scrollIntoView({ block: 'center' });
-    // The view stays there: a scroll event can't tell this from a move down when it lands below where the previous window was
-    const { scrollTop, scrollHeight, clientHeight } = container;
-    isUserScrolledUp.current = scrollHeight - scrollTop - clientHeight > AT_BOTTOM_PX;
-    lastScrollTop.current = scrollTop;
+    keepView(container);
     row.dataset.shown = '';
     setTimeout(() => { delete row.dataset.shown; }, SHOWN_MESSAGE_MARK_MS);
     return true;
-  }, []);
+  }, [keepView]);
 
   const handleShowMessage = useCallback((msgid: string) => {
     if (showMessage(msgid)) {
@@ -134,7 +138,20 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
     updateFarFromBottom();
   }, [messages, scrollToBottom, rememberTopMessage, updateFarFromBottom]);
 
-  // After the effect above, so finding the sought message moves the view to it rather than back to the bottom
+  // After the effects above, which went to the newest messages: with more new ones than fit, the user starts reading at the line
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const line = container?.querySelector<HTMLElement>('.sic-new-messages-line');
+    if (!container || !line || line.getBoundingClientRect().top >= container.getBoundingClientRect().top) {
+      return;
+    }
+    line.scrollIntoView({ block: 'start' });
+    keepView(container);
+    rememberTopMessage();
+    updateFarFromBottom();
+  }, [newMessagesFrom, keepView, rememberTopMessage, updateFarFromBottom]);
+
+  // After the effects above, so finding the sought message moves the view to it rather than back to the bottom or the line
   useLayoutEffect(() => {
     if (soughtMsgid.current !== undefined) {
       handleShowMessage(soughtMsgid.current);

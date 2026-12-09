@@ -3,15 +3,15 @@
  */
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
-import { clearChannelWhoRequests, requestChannelWho } from '@/network/irc/kernel/core/who';
-import { clearAllBatches } from '@/network/irc/batch';
-import { clearLabels, createLabel, takeLabel } from '@/network/irc/labels';
+import { requestChannelWho } from '@/network/irc/kernel/core/who';
+import { createLabel, takeLabel } from '@/network/irc/labels';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networksStore from '@features/networks/store/networks';
 import * as usersFile from '@features/users/store/users';
 import * as networkFile from '@/network/irc/network';
 import { DEBUG_CHANNEL } from '@/config/config';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 const handle = (line: string): void => {
   new Kernel({ type: 'raw', line }).handle();
@@ -26,9 +26,7 @@ describe('kernel ircv3/labeledresponse', () => {
   const shownReplies = (): unknown[] => mockSetAddMessage.mock.calls.map(([message]) => message).filter((message) => message.target !== DEBUG_CHANNEL);
 
   beforeEach(() => {
-    clearLabels();
-    clearAllBatches();
-    clearChannelWhoRequests();
+    endIrcSession();
     mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(networksStore, 'getCurrentChannelName').mockReturnValue('#now-viewing');
     vi.spyOn(networksStore, 'getUserModes').mockReturnValue(defaultUserModes);
@@ -114,8 +112,7 @@ describe('kernel ircv3/labeledresponse', () => {
     });
 
     it('updates users from its labeled replies without showing them', () => {
-      const mockSetAddUser = vi.spyOn(usersFile, 'setAddUser').mockImplementation(() => {});
-      vi.spyOn(usersFile, 'setUserRealname').mockImplementation(() => {});
+      const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
       const label = createLabel({ automatic: true });
 
       handle(`@label=${label} :server BATCH +who1 labeled-response`);
@@ -123,13 +120,13 @@ describe('kernel ircv3/labeledresponse', () => {
       handle('@batch=who1 :server 315 me #chan :End of WHO list');
       handle(':server BATCH -who1');
 
-      expect(mockSetAddUser).toHaveBeenCalledWith(expect.objectContaining({ nick: 'alice' }));
+      expect(mockSetWhoUsers).toHaveBeenCalledWith([expect.objectContaining({ nick: 'alice' })]);
       expect(shownReplies()).toEqual([]);
     });
 
     it('shows a WHO the user typed for the same channel while ours is pending', () => {
       vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
-      const mockSetAddUser = vi.spyOn(usersFile, 'setAddUser').mockImplementation(() => {});
+      const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
       // Unlabeled WHO on join, tracked by channel name
       requestChannelWho('#chan');
       const label = createLabel({ window: '#sent-from' });
@@ -139,7 +136,7 @@ describe('kernel ircv3/labeledresponse', () => {
       handle('@batch=who2 :server 315 me #chan :End of WHO list');
       handle(':server BATCH -who2');
 
-      expect(mockSetAddUser).not.toHaveBeenCalled();
+      expect(mockSetWhoUsers).not.toHaveBeenCalled();
       expect(shownReplies()).toEqual([
         expect.objectContaining({ target: '#sent-from', message: '#chan ~alice host.example server alice H: 0 Alice' }),
         expect.objectContaining({ target: '#sent-from', message: '#chan: End of WHO list' }),

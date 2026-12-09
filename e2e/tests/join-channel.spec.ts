@@ -6,8 +6,8 @@ let bot: IrcClient;
 let tag: string;
 let channel: string;
 
-test.beforeEach(async ({}, testInfo) => {
-  tag = testTag(testInfo);
+test.beforeEach(async () => {
+  tag = testTag(test.info());
   channel = `#joinable-${tag}`;
 
   bot = await createIrcClient(`joinbot-${tag}`);

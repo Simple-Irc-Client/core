@@ -7,6 +7,19 @@ let bot: IrcClient;
 let page: Page;
 let tag: string;
 
+const AVATAR_URL = 'https://simpleircclient.com/assets/test-image.png';
+
+/** Sets the user's own avatar in the profile settings, as METADATA */
+const setAvatar = async (url: string): Promise<void> => {
+  await openProfileSettings(page, 'profile');
+  // Avatar input is conditionally rendered when the server supports metadata
+  const avatarInput = page.locator('#avatar');
+  await expect(avatarInput).toBeVisible({ timeout: 10_000 });
+  await avatarInput.fill(url);
+  await avatarInput.press('Enter');
+  await page.keyboard.press('Escape');
+};
+
 test.beforeEach(async ({ page: testPage }, testInfo) => {
   page = testPage;
   tag = testTag(testInfo);
@@ -26,23 +39,17 @@ test.afterEach(() => {
 
 test.describe('Metadata', () => {
   test('set avatar via profile settings', async () => {
-    const avatarUrl = 'https://simpleircclient.com/assets/test-image.png';
-
-    // Open profile settings
-    await openProfileSettings(page, 'profile');
-
-    // Avatar input is conditionally rendered when the server supports metadata
-    const avatarInput = page.locator('#avatar');
-    await expect(avatarInput).toBeVisible({ timeout: 10_000 });
-    await avatarInput.fill(avatarUrl);
-    await avatarInput.press('Enter');
-
-    // Close dialog
-    await page.keyboard.press('Escape');
+    await setAvatar(AVATAR_URL);
 
     // Avatar should display in the users sidebar and actually load (not swap to fallback)
     const usersSidebar = page.getByTestId('users-sidebar');
-    await expectImageLoaded(usersSidebar.locator(`img[src="${avatarUrl}"]`));
+    await expectImageLoaded(usersSidebar.locator(`img[src="${AVATAR_URL}"]`));
+  });
+
+  test('shows the avatar on the user menu once set', async () => {
+    await setAvatar(AVATAR_URL);
+
+    await expectImageLoaded(page.locator(`[data-avatar-button] img[src="${AVATAR_URL}"]`));
   });
 
   test('set nick color via profile settings', async () => {

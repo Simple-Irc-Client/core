@@ -15,6 +15,7 @@ import { clearAllReplies, getReplyTo, setReplyTo } from '@features/replies/store
 import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
 import { useShortcutsStore } from '@features/shortcuts/store/shortcuts';
 import { mockStoreState, setTestSession, setTestSlice } from '@/test/networks';
+import { buttonVariants } from '@shared/components/ui/button';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -73,6 +74,21 @@ vi.mock('emoji-picker-react', () => ({
   ),
 }));
 
+const baseSettingsState = {
+  currentChannelName: '#test',
+  currentChannelCategory: ChannelCategory.channel,
+  nick: 'testUser',
+  currentUserFlags: [],
+  isConnected: true,
+  isAutoAway: false,
+  fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
+  setFontFormatting: vi.fn(),
+};
+
+const mockSettingsState = (overrides: Record<string, unknown>): void => {
+  mockStoreState({ ...baseSettingsState, ...overrides });
+};
+
 describe('Toolbar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -95,16 +111,7 @@ describe('Toolbar', () => {
       })),
     });
 
-    mockStoreState({
-        currentChannelName: '#test',
-        currentChannelCategory: ChannelCategory.channel,
-        nick: 'testUser',
-        currentUserFlags: [],
-        isConnected: true,
-        isAutoAway: false,
-        fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        setFontFormatting: vi.fn(),
-      });
+    mockSettingsState({});
 
     vi.spyOn(networksStore, 'getCurrentNick').mockReturnValue('testUser');
 
@@ -501,27 +508,75 @@ describe('Toolbar', () => {
       return buttons.find((btn) => btn.getAttribute('aria-haspopup') === 'menu');
     };
 
-    it('should render avatar with first letter of nick', () => {
+    it('shows a settings gear button like the other toolbar buttons while disconnected', () => {
+      mockSettingsState({ isConnected: false });
       render(<Toolbar />);
 
       const avatarButton = getAvatarButton();
-      expect(avatarButton).toBeInTheDocument();
-      expect(avatarButton?.textContent).toContain('T'); // First letter of 'testUser'
+      expect(avatarButton).toHaveClass(...buttonVariants({ variant: 'ghost', size: 'icon' }).split(' '));
+      expect(avatarButton?.querySelector('svg')).toHaveClass('lucide-settings');
+      expect(avatarButton?.textContent).toBe('');
     });
 
-    it('should display uppercase first letter', () => {
-      mockStoreState({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'lowercase',
-          currentUserFlags: [],
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        });
-
+    it('colours the gear like its highlight while the menu is open', () => {
+      mockSettingsState({ isConnected: false });
       render(<Toolbar />);
 
-      const avatarButton = getAvatarButton();
-      expect(avatarButton?.textContent).toContain('L'); // Uppercase L
+      expect(getAvatarButton()).toHaveClass('data-[state=open]:bg-accent', 'data-[state=open]:text-accent-foreground');
+    });
+
+    it('shows the first letter of the nick, uppercased, while connected', () => {
+      mockSettingsState({ nick: 'lowercase' });
+      render(<Toolbar />);
+
+      expect(getAvatarButton()?.textContent).toBe('L');
+    });
+
+    it('shows the avatar photo once it has loaded', () => {
+      mockSettingsState({ currentUserAvatar: 'https://example.com/me.png' });
+      render(<Toolbar />);
+
+      fireEvent.load(screen.getByAltText('testUser'));
+
+      expect(screen.getByRole('img', { name: 'testUser' })).toBeVisible();
+    });
+
+    it('marks the avatar with a dropdown chevron while connected', () => {
+      render(<Toolbar />);
+
+      expect(screen.getByTestId('user-menu-chevron').querySelector('svg')).toHaveClass('lucide-chevron-down');
+    });
+
+    it('shows no chevron while disconnected', () => {
+      mockSettingsState({ isConnected: false });
+      render(<Toolbar />);
+
+      expect(screen.queryByTestId('user-menu-chevron')).not.toBeInTheDocument();
+    });
+
+    it('shows the nick when the server forced another one', () => {
+      mockSettingsState({ nick: 'piotr_', wantedNick: 'piotr' });
+      render(<Toolbar />);
+
+      expect(screen.getByTestId('user-menu-nick')).toHaveTextContent('piotr_');
+      expect(getAvatarButton()).toHaveAttribute('aria-label', 'main.toolbar.userMenuAs');
+    });
+
+    it('shortens a long forced nick in the middle, keeping its suffix', () => {
+      mockSettingsState({ nick: 'someone-with-a-long-nick_', wantedNick: 'someone-with-a-long-nick' });
+      render(<Toolbar />);
+
+      const nickLabel = screen.getByTestId('user-menu-nick');
+      expect(nickLabel).toHaveTextContent('someone-…g-nick_');
+      expect(nickLabel).toHaveAttribute('title', 'someone-with-a-long-nick_');
+    });
+
+    it('hides the nick on the wanted one', () => {
+      mockSettingsState({ nick: 'piotr', wantedNick: undefined });
+      render(<Toolbar />);
+
+      expect(screen.queryByTestId('user-menu-nick')).not.toBeInTheDocument();
+      expect(getAvatarButton()).toHaveAttribute('aria-label', 'main.toolbar.userMenu');
     });
 
     it('should open dropdown menu when clicking avatar', async () => {
@@ -675,7 +730,7 @@ describe('Toolbar', () => {
       // Message count badge on right (red)
       const messageBadge = avatarContainer?.querySelector('.bg-red-500');
       expect(messageBadge).toBeInTheDocument();
-      expect(messageBadge).toHaveClass('-right-1');
+      expect(messageBadge).toHaveClass('left-7');
     });
 
     it('should show away icon for auto-away status', () => {

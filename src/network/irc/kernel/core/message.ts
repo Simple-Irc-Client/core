@@ -4,12 +4,13 @@ import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context'
 import { addMessage } from '@/network/irc/kernel/replies';
 import { addAwayMessage } from '@features/channels/store/awayMessages';
 import { setIncreaseUnreadMessages, setTyping } from '@features/channels/store/channels';
+import { isWatching } from '@features/chat/watching';
 import { REPLY_TAG } from '@features/replies/replies';
 import { isIgnoredSender } from '@features/ignore/ignore';
 import { getUser, setUserBot } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
-import { announceHighlight, isHighlight, mentionsMe, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
+import { announceHighlight, isHighlight, isOutsideEncryption, mentionsMe, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
 import { handleCtcp } from './ctcp';
 import { getCurrentChannelName, getCurrentNick, getCurrentUserFlags, getUserModes, isSameName } from '@features/networks/store/networks';
 
@@ -53,7 +54,7 @@ export const onPrivMsg = (ctx: IrcContext): void => {
   const { window, isOwn, isEcho } = conversation;
   const isLiveFromOthers = !ctx.isHistory && !isOwn;
 
-  if (window !== currentChannelName && isLiveFromOthers) {
+  if (isLiveFromOthers && !isWatching(window)) {
     setIncreaseUnreadMessages(window);
   }
 
@@ -78,11 +79,12 @@ export const onPrivMsg = (ctx: IrcContext): void => {
     color: MessageColor.default,
     echoed: isEcho,
     highlight,
+    ...(isOutsideEncryption(ctx, conversation) && { isOutsideEncryption: true }),
   });
-  trackReadPosition(ctx, window, currentChannelName);
+  trackReadPosition(ctx, window);
 
   if (highlight && !ctx.isHistory) {
-    announceHighlight(conversation, nick, message, currentChannelName);
+    announceHighlight(conversation, nick, message);
   }
 
   if (isLiveFromOthers) {

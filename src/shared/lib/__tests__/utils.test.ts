@@ -36,6 +36,12 @@ describe('redactSensitiveIrc', () => {
     );
   });
 
+  it('should redact IDENTIFY to NickServ addressed at its services server', () => {
+    expect(redactSensitiveIrc(':user!u@host PRIVMSG NickServ@services.dal.net :IDENTIFY mypassword')).toBe(
+      ':user!u@host PRIVMSG NickServ@services.dal.net :IDENTIFY ***',
+    );
+  });
+
   it('should be case-insensitive for NickServ IDENTIFY', () => {
     expect(redactSensitiveIrc(':u!u@h PRIVMSG nickserv :identify pass')).toBe(
       ':u!u@h PRIVMSG nickserv :identify ***',

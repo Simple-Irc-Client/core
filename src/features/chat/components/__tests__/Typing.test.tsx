@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import Typing from '../Typing';
 import * as currentStore from '@features/chat/store/current';
 import { mockStoreState } from '@/test/networks';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -25,17 +26,7 @@ describe('Typing', () => {
         isConnected,
       });
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({
-        topic: '',
-        messages: [],
-        users: [],
-        typing,
-        setUpdateTopic: vi.fn(),
-        setUpdateMessages: vi.fn(),
-        setUpdateUsers: vi.fn(),
-        setUpdateTyping: vi.fn(),
-        setClearAll: vi.fn(),
-      })
+      selector(currentStoreState({ typing }))
     );
   };
 

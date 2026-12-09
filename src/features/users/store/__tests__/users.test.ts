@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import * as caseMappingFile from '@shared/lib/caseMapping';
 import { DEFAULT_CASE_MAPPING, foldName, namesEqual } from '@shared/lib/caseMapping';
 import {
   useUsersStore,
@@ -17,6 +18,7 @@ import {
   setNamesUsers as setNamesUsersExport,
   setRemoveUser as setRemoveUserExport,
   setRenameUser as setRenameUserExport,
+  setWhoUsers,
   flushCurrentUsers,
   setUsersClearAll,
   getUserChannels,
@@ -26,9 +28,10 @@ import {
   getCurrentUserChannelModes,
   pendingMetadata,
 } from '../users';
+import { type WhoUser } from '../users';
 import { type User, type UserChannel, type ChannelExtended, ChannelCategory, MessageCategory } from '@shared/types';
 import { getChannel, setAddMessage } from '@features/channels/store/channels';
-import { getCurrentChannelName } from '@features/networks/store/networks';
+import { getCurrentChannelName, isSameName as isSameNameMock } from '@features/networks/store/networks';
 import { setTestSlice, testSlice } from '@/test/networks';
 
 const createUser = (nick: string, channels: UserChannel[]): User => ({
@@ -37,6 +40,14 @@ const createUser = (nick: string, channels: UserChannel[]): User => ({
   hostname: 'hostname',
   flags: [],
   channels,
+});
+
+const entry = (nick: string, flags: string[] = [], maxPermission = -1) => ({
+  nick,
+  ident: 'ident',
+  hostname: 'hostname',
+  flags,
+  maxPermission,
 });
 
 vi.mock('@features/networks/store/networks', async (importOriginal) => ({
@@ -1238,14 +1249,6 @@ describe('users store', () => {
   });
 
   describe('setNamesUsers', () => {
-    const entry = (nick: string, flags: string[] = [], maxPermission = -1) => ({
-      nick,
-      ident: 'ident',
-      hostname: 'hostname',
-      flags,
-      maxPermission,
-    });
-
     it('should add every nick of the roster in one update', () => {
       setNamesUsersExport('#channel1', [entry('Alice'), entry('Bob', ['o'], 254)]);
 
@@ -1323,6 +1326,146 @@ describe('users store', () => {
       const { users } = testSlice(useUsersStore);
       expect(users).toHaveLength(1);
       expect(users[0]?.channels).toEqual([{ name: '#channel1', flags: ['o'], maxPermission: 254 }]);
+    });
+  });
+
+  describe('a big channel', () => {
+    const ROSTER_SIZE = 2000;
+    // A lookup folds the nick it is given; a rebuilt index would fold every nick on the roster
+    const FOLDS_FOR_A_FEW_LOOKUPS = 20;
+
+    const joinBigChannel = (): void => {
+      setNamesUsersExport('#big', Array.from({ length: ROSTER_SIZE }, (_, index) => entry(`user${index}`)));
+      getHasUser('user0');
+    };
+
+    it('should update one user without comparing every nick on the roster', () => {
+      joinBigChannel();
+      const compare = vi.mocked(isSameNameMock);
+      compare.mockClear();
+
+      setUserAwayExport('user1500', true, 'lunch');
+
+      expect(getUser('user1500')?.away).toBe(true);
+      expect(compare.mock.calls.length).toBeLessThan(FOLDS_FOR_A_FEW_LOOKUPS);
+    });
+
+    it('should keep the nick index over updates that move no one', () => {
+      joinBigChannel();
+      const fold = vi.spyOn(caseMappingFile, 'foldName');
+
+      setUserHostExport('user1500', 'new-ident', 'new.host');
+      setUserAccountExport('user1500', 'account');
+      getHasUser('user7');
+
+      expect(fold.mock.calls.length).toBeLessThan(FOLDS_FOR_A_FEW_LOOKUPS);
+      expect(getUser('user1500')).toMatchObject({ ident: 'new-ident', hostname: 'new.host', account: 'account' });
+    });
+
+    it('should find a renamed user under the new nick, and no one under the old', () => {
+      joinBigChannel();
+
+      setRenameUserExport('user1500', 'renamed');
+
+      expect(getUser('renamed')?.channels).toEqual([{ name: '#big', flags: [], maxPermission: -1 }]);
+      expect(getUser('user1500')).toBeUndefined();
+    });
+
+    it('should drop the whole roster in one update when we leave', () => {
+      setNamesUsersExport('#big', [entry('TestUser'), ...Array.from({ length: ROSTER_SIZE }, (_, index) => entry(`user${index}`))]);
+      const updates = vi.fn();
+      const unsubscribe = useUsersStore.subscribe(updates);
+
+      setRemoveUserExport('TestUser', '#big');
+      unsubscribe();
+
+      expect(updates).toHaveBeenCalledOnce();
+      expect(testSlice(useUsersStore).users).toEqual([]);
+    });
+  });
+
+  describe('setWhoUsers', () => {
+    const whoUser = (nick: string, changes: Partial<WhoUser> = {}): WhoUser => ({
+      nick,
+      ident: '~ident',
+      hostname: 'host.example',
+      channel: '#chan',
+      flags: [],
+      maxPermission: -1,
+      realname: '',
+      isAway: false,
+      account: undefined,
+      ...changes,
+    });
+
+    it('should add someone not known yet, on the channel the WHO was for', () => {
+      setWhoUsers([whoUser('Alice', { flags: ['@'], maxPermission: 254, realname: 'Alice Example', isAway: true, account: 'alice' })]);
+
+      expect(getUser('alice')).toEqual({
+        nick: 'Alice',
+        ident: '~ident',
+        hostname: 'host.example',
+        flags: [],
+        channels: [{ name: '#chan', flags: ['@'], maxPermission: 254 }],
+        realname: 'Alice Example',
+        away: true,
+        account: 'alice',
+      });
+    });
+
+    it('should fill in what is known of someone already on the roster, keeping their channels', () => {
+      setNamesUsersExport('#other', [entry('Alice', ['o'], 254)]);
+
+      setWhoUsers([whoUser('alice', { ident: '~new', hostname: 'new.host', realname: 'Alice', isAway: true, account: null })]);
+
+      expect(getUser('Alice')).toMatchObject({
+        ident: '~new',
+        hostname: 'new.host',
+        realname: 'Alice',
+        away: true,
+        account: undefined,
+        channels: [{ name: '#other', flags: ['o'], maxPermission: 254 }],
+      });
+    });
+
+    it('should leave what a reply does not carry as it was', () => {
+      setNamesUsersExport('#chan', [entry('Alice')]);
+      setUserAwayExport('Alice', true, 'lunch');
+      setUserRealnameExport('Alice', 'Alice Example');
+      setUserAccountExport('Alice', 'alice');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')).toMatchObject({ away: true, awayReason: 'lunch', realname: 'Alice Example', account: 'alice' });
+    });
+
+    it('should apply metadata that came before the user was known', () => {
+      setUserAvatarExport('Alice', 'https://example.com/a.png');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')?.avatar).toBe('https://example.com/a.png');
+      expect(pendingMetadata.size).toBe(0);
+    });
+
+    it('should apply a whole channel in one update', () => {
+      const updates = vi.fn();
+      const unsubscribe = useUsersStore.subscribe(updates);
+
+      setWhoUsers(Array.from({ length: 500 }, (_, index) => whoUser(`user${index}`, { realname: 'User', isAway: index % 2 === 0 })));
+      unsubscribe();
+
+      expect(updates).toHaveBeenCalledOnce();
+      expect(testSlice(useUsersStore).users).toHaveLength(500);
+    });
+
+    it('should refresh the open channel\'s user list', async () => {
+      vi.mocked(getCurrentChannelName).mockReturnValue('#chan');
+
+      setWhoUsers([whoUser('Alice')]);
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledWith([expect.objectContaining({ nick: 'Alice' })]);
     });
   });
 });

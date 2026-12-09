@@ -7,6 +7,7 @@
  * at what was meant.
  */
 import { describe, it, expect } from 'vitest';
+import fc from 'fast-check';
 
 import {
   BodyKind,
@@ -17,7 +18,10 @@ import {
   buildResetFrame,
   chunkCharsFor,
   createReassembler,
+  createReplayGuard,
   decodeBody,
+  PROTOCOL_VERSION,
+  REPLAY_WINDOW,
   DEFAULT_CHUNK_CHARS,
   encodeBody,
   FRAME_TTL_MS,
@@ -55,13 +59,13 @@ describe('e2ee protocol', () => {
     it('round-trips an offer', () => {
       const frame = parseCtcpFrame(buildOfferFrame('aWRLZXk=', 'ZXBoS2V5'));
 
-      expect(frame).toEqual({ type: 'offer', version: '1', identityKeyB64: 'aWRLZXk=', ephemeralKeyB64: 'ZXBoS2V5' });
+      expect(frame).toEqual({ type: 'offer', version: PROTOCOL_VERSION, identityKeyB64: 'aWRLZXk=', ephemeralKeyB64: 'ZXBoS2V5' });
     });
 
     it('round-trips an accept', () => {
       const frame = parseCtcpFrame(buildAcceptFrame('aWRLZXk=', 'ZXBoS2V5'));
 
-      expect(frame).toEqual({ type: 'accept', version: '1', identityKeyB64: 'aWRLZXk=', ephemeralKeyB64: 'ZXBoS2V5' });
+      expect(frame).toEqual({ type: 'accept', version: PROTOCOL_VERSION, identityKeyB64: 'aWRLZXk=', ephemeralKeyB64: 'ZXBoS2V5' });
     });
 
     it('round-trips decline and reset', () => {
@@ -105,21 +109,70 @@ describe('e2ee protocol', () => {
     });
   });
 
-  describe('body kinds', () => {
-    it('round-trips a normal message', () => {
-      expect(decodeBody(encodeBody(BodyKind.message, 'hello'))).toEqual({ kind: BodyKind.message, text: 'hello' });
+  describe('body', () => {
+    it('round-trips a normal message with its counter', () => {
+      expect(decodeBody(encodeBody({ counter: 1, kind: BodyKind.message, text: 'hello' }))).toEqual({ counter: 1, kind: BodyKind.message, text: 'hello' });
     });
 
     it('round-trips an action so /me survives encryption', () => {
-      expect(decodeBody(encodeBody(BodyKind.action, 'waves'))).toEqual({ kind: BodyKind.action, text: 'waves' });
+      expect(decodeBody(encodeBody({ counter: 7, kind: BodyKind.action, text: 'waves' }))).toEqual({ counter: 7, kind: BodyKind.action, text: 'waves' });
     });
 
-    it('round-trips an empty body', () => {
-      expect(decodeBody(encodeBody(BodyKind.message, ''))).toEqual({ kind: BodyKind.message, text: '' });
+    it('round-trips an empty text', () => {
+      expect(decodeBody(encodeBody({ counter: 2, kind: BodyKind.message, text: '' }))).toEqual({ counter: 2, kind: BodyKind.message, text: '' });
     });
 
     it('shows an unknown kind from a newer peer as a plain message rather than dropping it', () => {
-      expect(decodeBody('zsomething new')).toEqual({ kind: BodyKind.message, text: 'something new' });
+      expect(decodeBody('3 zsomething new')).toEqual({ counter: 3, kind: BodyKind.message, text: 'something new' });
+    });
+
+    it.each([
+      ['no counter', 'mhello'],
+      ['a counter of zero', '0 mhello'],
+      ['a negative counter', '-1 mhello'],
+      ['a counter with junk', '1x mhello'],
+      ['a counter past the safe integers', '9007199254740993 mhello'],
+    ])('refuses a body with %s', (_case, body) => {
+      expect(() => decodeBody(body)).toThrow();
+    });
+
+    it('round-trips any text and counter', () => {
+      fc.assert(fc.property(fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER }), fc.constantFrom(BodyKind.message, BodyKind.action), fc.string(), (counter, kind, text) => {
+        expect(decodeBody(encodeBody({ counter, kind, text }))).toEqual({ counter, kind, text });
+      }));
+    });
+  });
+
+  describe('replay guard', () => {
+    it('accepts each counter once', () => {
+      const guard = createReplayGuard();
+
+      expect(guard.accept(1)).toBe(true);
+      expect(guard.accept(1)).toBe(false);
+    });
+
+    it('accepts counters that arrive out of order, as parallel decryption finishes', () => {
+      const guard = createReplayGuard();
+
+      expect([3, 1, 2].map((counter) => guard.accept(counter))).toEqual([true, true, true]);
+    });
+
+    it('refuses a counter too far behind the newest to tell whether it was seen', () => {
+      const guard = createReplayGuard();
+      guard.accept(1000);
+
+      expect(guard.accept(1000 - REPLAY_WINDOW)).toBe(false);
+      expect(guard.accept(1000 - REPLAY_WINDOW + 1)).toBe(true);
+    });
+
+    it('accepts any sequence of distinct increasing counters, and none of them twice', () => {
+      fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 1, max: 10_000 }), { minLength: 1, maxLength: 50 }), (unsorted) => {
+        const counters = [...unsorted].sort((a, b) => a - b);
+        const guard = createReplayGuard();
+
+        expect(counters.every((counter) => guard.accept(counter))).toBe(true);
+        expect(counters.some((counter) => guard.accept(counter))).toBe(false);
+      }));
     });
   });
 
