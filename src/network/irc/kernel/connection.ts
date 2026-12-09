@@ -3,12 +3,10 @@ import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
 import { startCapNegotiation } from '@/network/irc/capabilities';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
-import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
-import { resetChannelListRequest } from '@/network/irc/kernel/core/list';
 import { toUsername } from '@/network/irc/helpers';
 import { forgetGatewaySession, hasGatewaySession, rememberGatewaySession, takeExpectedGatewayHello } from '@/network/irc/gatewaySession';
-import { expectServerClose, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, reconnectUnlessServerClosed, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopConnectionTimers } from '@/network/irc/network';
-import { clearLabels } from '@/network/irc/labels';
+import { expectServerClose, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, reconnectUnlessServerClosed, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopConnectionTimers } from '@/network/irc/network';
+import { endIrcSession } from '@/network/irc/session';
 import { announcePresence } from '@/network/irc/preAway';
 import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRegain';
 import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent } from '@/network/irc/sasl';
@@ -38,8 +36,6 @@ export const handleError = (eventLine: string): void => {
 
 export const handleConnect = (): void => {
   void loadSavedChannels();
-  clearChannelWhoRequests();
-  clearLabels();
   if (import.meta.env.DEV) {
     setAddChannel(DEBUG_CHANNEL, ChannelCategory.debug);
   }
@@ -72,7 +68,6 @@ export const handleConnected = (): void => {
   // Friends re-subscribe and the channel list is asked for once, at end of MOTD
   resetFriendsSubscription();
   resetDmPresenceSubscription();
-  resetChannelListRequest();
 
   startKeepalive();
 
@@ -137,7 +132,7 @@ export const handleGatewayHello = (line: string): boolean => {
 
   // The gateway no longer had the session (expired, or the gateway restarted): register on this connection
   if (expected === 'resume') {
-    resetConnectionState();
+    endIrcSession();
     handleConnect();
   }
   return kind === 'SESSION';
@@ -201,7 +196,7 @@ export const handleDisconnected = (): void => {
 
   // A connection the gateway may resume keeps its state until the reconnect learns whether it was resumed
   if (!hasGatewaySession()) {
-    resetConnectionState();
+    endIrcSession();
   }
 
   // MONITOR/WATCH dies with the socket, so stale presence can't be vouched for

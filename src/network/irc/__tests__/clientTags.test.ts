@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { isClientTagAllowed } from '../clientTags';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { markCapabilitiesAcknowledged } from '../capabilities';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('isClientTagAllowed', () => {
   afterEach(() => {
-    resetCapabilityState();
+    endIrcSession();
   });
 
   it('allows every client tag when the server denies none', () => {

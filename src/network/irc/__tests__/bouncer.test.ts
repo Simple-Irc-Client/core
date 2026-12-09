@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearBouncerBind, connectToBouncerNetwork, isBouncerControlConnection, onBouncerFailed, sendBouncerBind } from '../bouncer';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { connectToBouncerNetwork, isBouncerControlConnection, onBouncerFailed, sendBouncerBind } from '../bouncer';
+import { markCapabilitiesAcknowledged } from '../capabilities';
 import * as networkFile from '../network';
 import * as saslFile from '../sasl';
 import { type Server } from '../servers';
 import { clearBouncerNetworks, setBoundBouncerNetworkId } from '@features/bouncer/store/bouncerNetworks';
 import * as settingsFile from '@features/settings/store/settings';
+import { endIrcSession } from '@/network/irc/session';
 
 const bouncerServer = (networkId?: string): Server => ({
   default: 0,
@@ -21,9 +22,8 @@ describe('bouncer', () => {
   let connected: boolean;
 
   beforeEach(() => {
-    clearBouncerBind();
+    endIrcSession();
     clearBouncerNetworks();
-    resetCapabilityState();
     markCapabilitiesAcknowledged(['sasl', 'soju.im/bouncer-networks']);
     server = bouncerServer('1');
     connected = false;
@@ -48,7 +48,8 @@ describe('bouncer', () => {
     it('binds once per connection, though capabilities added later end negotiation again', () => {
       sendBouncerBind();
       sendBouncerBind();
-      clearBouncerBind();
+      endIrcSession();
+      markCapabilitiesAcknowledged(['sasl', 'soju.im/bouncer-networks']);
       sendBouncerBind();
 
       expect(send).toHaveBeenCalledTimes(2);
@@ -57,7 +58,7 @@ describe('bouncer', () => {
     it.each([
       ['no network was chosen yet', () => { server = bouncerServer(); }],
       ['the server is no bouncer', () => { server = { ...bouncerServer(), bouncer: undefined }; }],
-      ['the server lacks bouncer-networks', () => { resetCapabilityState(); }],
+      ['the server lacks bouncer-networks', () => { endIrcSession(); }],
       ['the account did not log in', () => { vi.spyOn(saslFile, 'getSaslState').mockImplementation(() => 'failed'); }],
     ])('does not bind when %s', (_case, arrange) => {
       arrange();
@@ -78,7 +79,7 @@ describe('bouncer', () => {
     });
 
     it('is not one on a server without bouncer-networks', () => {
-      resetCapabilityState();
+      endIrcSession();
 
       expect(isBouncerControlConnection()).toBe(false);
     });

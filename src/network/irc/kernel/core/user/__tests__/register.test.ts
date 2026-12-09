@@ -14,6 +14,7 @@ import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { useFriendsStore } from '@features/friends/store/friends';
 import { resetFriendsSubscription } from '@features/friends/friends';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel core/user/register', () => {
   setupKernelTest();
@@ -35,7 +36,7 @@ describe('kernel core/user/register', () => {
 
   describe('without SASL', () => {
     const connectWithFallback = (server: ReturnType<typeof settingsFile.getServer>) => {
-      saslFile.resetSaslState();
+      endIrcSession();
       vi.spyOn(settingsFile, 'setIsConnecting').mockImplementation(() => {});
       vi.spyOn(settingsFile, 'setIsConnected').mockImplementation(() => {});
       vi.spyOn(settingsFile, 'setConnectedTime').mockImplementation(() => {});

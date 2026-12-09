@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearServiceRequests, noteServiceRequest, SERVICE_REPLY_WINDOW_MS, serviceRequestWindow } from '../serviceRequests';
+import { noteServiceRequest, SERVICE_REPLY_WINDOW_MS, serviceRequestWindow } from '../serviceRequests';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('serviceRequests', () => {
   beforeEach(() => {
-    clearServiceRequests();
+    endIrcSession();
   });
 
   it('should send a service\'s replies to the window the user wrote to it from', () => {
@@ -49,7 +50,7 @@ describe('serviceRequests', () => {
   it('should forget everything on clear', () => {
     noteServiceRequest('PRIVMSG NickServ :INFO', '#chan', 1000);
 
-    clearServiceRequests();
+    endIrcSession();
 
     expect(serviceRequestWindow('NickServ', 1000)).toBeUndefined();
   });

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
 import * as channelsFile from '@features/channels/store/channels';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
+import { endIrcSession } from '@/network/irc/session';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
 import * as bouncerFile from '@/network/irc/bouncer';
 import * as networkFile from '@/network/irc/network';
@@ -92,7 +93,9 @@ describe('kernel core/info/motd', () => {
     it('is asked for again on the next connection', () => {
       const mockIrcSendList = spyOnChannelListRequests();
 
-      receive(WELCOME, END_OF_MOTD, WELCOME, END_OF_MOTD);
+      receive(WELCOME, END_OF_MOTD);
+      endIrcSession();
+      receive(WELCOME, END_OF_MOTD);
 
       expect(mockIrcSendList).toHaveBeenCalledTimes(2);
     });

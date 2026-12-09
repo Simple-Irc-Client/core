@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import * as networkFile from '@/network/irc/network';
 import * as attentionFile from '@/runtime/attention';
+import { endIrcSession } from '@/network/irc/session';
 
 export const defaultUserModes = [
   { symbol: '!', flag: 'y' }, // LibraIRC
@@ -21,6 +22,11 @@ export const setupKernelTest = (): void => {
     vi.spyOn(networkFile, 'reconnectUnlessServerClosed').mockImplementation(() => {});
     // Kernel tests run without a page: the user is looking at the app unless a test says otherwise
     vi.spyOn(attentionFile, 'isAppInFront').mockReturnValue(true);
+  });
+
+  // Every test starts on a connection of its own
+  afterEach(() => {
+    endIrcSession();
   });
 
   afterEach(() => {

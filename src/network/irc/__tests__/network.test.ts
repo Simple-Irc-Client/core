@@ -20,7 +20,6 @@ vi.mock('@/config/config', () => ({
 const mockSetSaslCredentials = vi.fn();
 const mockGetSaslAccount = vi.fn();
 const mockGetSaslPassword = vi.fn();
-const mockResetSaslState = vi.fn();
 const mockForgetSessionCredentials = vi.fn();
 const mockRestoreSaslCredentials = vi.fn().mockResolvedValue(true);
 const mockGetSaslState = vi.fn();
@@ -31,7 +30,6 @@ vi.mock('../sasl', () => ({
   setSaslCredentials: (...args: unknown[]) => mockSetSaslCredentials(...args),
   getSaslAccount: () => mockGetSaslAccount(),
   getSaslPassword: () => mockGetSaslPassword(),
-  resetSaslState: () => mockResetSaslState(),
   forgetSessionCredentials: () => mockForgetSessionCredentials(),
   restoreSaslCredentials: () => mockRestoreSaslCredentials(),
   getSaslState: () => mockGetSaslState(),
@@ -41,7 +39,6 @@ vi.mock('../sasl', () => ({
 
 // Mock capabilities module
 vi.mock('../capabilities', () => ({
-  resetCapabilityState: vi.fn(),
   isCapabilityEnabled: vi.fn().mockReturnValue(false),
 }));
 
@@ -136,6 +133,8 @@ const givenSavedServer = (): void => {
 
 describe('network', () => {
   let network: typeof import('../network');
+  /** Told whenever the IRC session ends */
+  const sessionEnded = vi.fn();
 
   beforeEach(async () => {
     vi.resetModules();
@@ -157,7 +156,6 @@ describe('network', () => {
     mockSetSaslCredentials.mockClear();
     mockGetSaslAccount.mockClear();
     mockGetSaslPassword.mockClear();
-    mockResetSaslState.mockClear();
     mockForgetSessionCredentials.mockClear();
     mockRestoreSaslCredentials.mockClear().mockResolvedValue(true);
     mockGetSaslState.mockClear().mockReturnValue('none');
@@ -171,6 +169,8 @@ describe('network', () => {
     mockGetIsWizardCompleted.mockClear().mockReturnValue(true);
     mockDecryptPersistent.mockClear().mockImplementation((str: string) => Promise.resolve(str.replace('encrypted:', '')));
     network = await import('../network');
+    sessionEnded.mockClear();
+    (await import('../session')).onIrcSessionEnded(sessionEnded);
   });
 
   afterEach(() => {
@@ -313,18 +313,10 @@ describe('network', () => {
       expect(mockDisconnectDirect).toHaveBeenCalled();
     });
 
-    it('should notify onConnectionTornDown listeners', () => {
-      // disconnectDirect() removes the transport's event handlers before
-      // closing, so the kernel's normal close-event path never fires for a
-      // manual disconnect — this is the dedicated hook connection-scoped
-      // state (e2ee sessions) relies on instead. See network.ts's doc
-      // comment on onConnectionTornDown for the full story.
-      const listener = vi.fn();
-      network.onConnectionTornDown(listener);
-
+    it('ends the IRC session, though no close event reaches the kernel', () => {
       network.ircDisconnect();
 
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -744,7 +736,7 @@ describe('network', () => {
       });
     });
 
-    it('should notify onConnectionTornDown listeners on inactivity timeout, not just on a natural close', async () => {
+    it('ends the IRC session on inactivity timeout, not just on a natural close', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
         encoding: 'utf8',
@@ -753,13 +745,10 @@ describe('network', () => {
       });
       mockGetCurrentNick.mockReturnValue('testNick');
 
-      const listener = vi.fn();
-      network.onConnectionTornDown(listener);
-
       network.resetInactivityTimeout();
       await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
 
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
     });
 
     it('should clear all typing indicators on inactivity timeout', async () => {
@@ -1487,10 +1476,7 @@ describe('network', () => {
       expect(mockInitDirectWebSocket).toHaveBeenCalled();
     });
 
-    it('should notify onConnectionTornDown listeners', async () => {
-      // A reconnect tears down the old connection the same way a manual
-      // disconnect does — connection-scoped state (e2ee sessions) has to be
-      // cleared here too, not just when the connection dies unexpectedly.
+    it('ends the IRC session of the connection it replaces', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
         encoding: 'utf8',
@@ -1499,15 +1485,12 @@ describe('network', () => {
       });
       mockGetCurrentNick.mockReturnValue('testNick');
 
-      const listener = vi.fn();
-      network.onConnectionTornDown(listener);
-
       await network.ircReconnect();
 
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
     });
 
-    it('should reset SASL state without clearing credentials', async () => {
+    it('keeps the credentials for the connection it opens', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
         encoding: 'utf8',
@@ -1518,7 +1501,6 @@ describe('network', () => {
 
       await network.ircReconnect();
 
-      expect(mockResetSaslState).toHaveBeenCalled();
       expect(mockForgetSessionCredentials).not.toHaveBeenCalled();
     });
 

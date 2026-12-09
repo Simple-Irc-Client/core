@@ -1,18 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import {
-  startBatch,
-  endBatch,
-  addToBatch,
-  getBatch,
-  getMessageBatchId,
-  clearAllBatches,
-  BATCH_TYPES,
-} from '../batch';
+import { startBatch, endBatch, addToBatch, getBatch, getMessageBatchId, BATCH_TYPES } from '../batch';
 import { type ParsedIrcRawMessage } from '@shared/types';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('batch', () => {
   beforeEach(() => {
-    clearAllBatches();
+    endIrcSession();
   });
 
   describe('startBatch', () => {
@@ -146,12 +139,12 @@ describe('batch', () => {
     });
   });
 
-  describe('clearAllBatches', () => {
-    it('should clear all active batches', () => {
+  describe('when the IRC session ends', () => {
+    it('forgets the open batches', () => {
       startBatch('batch1', 'chathistory', []);
       startBatch('batch2', 'netsplit', []);
 
-      clearAllBatches();
+      endIrcSession();
 
       expect(getBatch('batch1')).toBeUndefined();
       expect(getBatch('batch2')).toBeUndefined();

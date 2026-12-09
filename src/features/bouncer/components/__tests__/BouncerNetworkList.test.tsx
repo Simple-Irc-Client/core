@@ -2,8 +2,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import BouncerNetworkList from '../BouncerNetworkList';
 import * as network from '@/network/irc/network';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { clearBouncerNetworks, updateBouncerNetwork } from '@features/bouncer/store/bouncerNetworks';
+import { endIrcSession } from '@/network/irc/session';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -21,7 +22,7 @@ describe('BouncerNetworkList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearBouncerNetworks();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['soju.im/bouncer-networks', 'soju.im/bouncer-networks-notify']);
   });
 
@@ -79,7 +80,7 @@ describe('BouncerNetworkList', () => {
     render(<BouncerNetworkList onChoose={onChoose} />);
     expect(network.ircSendRawMessage).not.toHaveBeenCalled();
 
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['soju.im/bouncer-networks']);
     render(<BouncerNetworkList onChoose={onChoose} />);
     expect(network.ircSendRawMessage).toHaveBeenCalledExactlyOnceWith('BOUNCER LISTNETWORKS');

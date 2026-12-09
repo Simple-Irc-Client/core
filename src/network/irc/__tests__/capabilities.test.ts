@@ -1,27 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import {
-  createCapabilityState,
-  resetCapabilityState,
-  addAvailableCapabilities,
-  markCapabilitiesRequested,
-  markCapabilitiesAcknowledged,
-  removeCapabilities,
-  isCapabilityAvailable,
-  isCapabilityEnabled,
-  getCapabilityValue,
-  getCapabilitiesToRequest,
-  parseCapabilityList,
-  parseSaslMechanisms,
-  getCapabilityState,
-  setAwaitingMoreCaps,
-  startCapNegotiation,
-  endCapNegotiation,
-  DESIRED_CAPABILITIES,
-} from '../capabilities';
+import { createCapabilityState, addAvailableCapabilities, markCapabilitiesRequested, markCapabilitiesAcknowledged, removeCapabilities, isCapabilityAvailable, isCapabilityEnabled, getCapabilityValue, getCapabilitiesToRequest, parseCapabilityList, parseSaslMechanisms, getCapabilityState, setAwaitingMoreCaps, startCapNegotiation, endCapNegotiation, DESIRED_CAPABILITIES } from '../capabilities';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('capabilities', () => {
   beforeEach(() => {
-    resetCapabilityState();
+    endIrcSession();
   });
 
   describe('createCapabilityState', () => {
@@ -192,15 +175,15 @@ describe('capabilities', () => {
     });
   });
 
-  describe('resetCapabilityState', () => {
-    it('should reset all state', () => {
+  describe('when the IRC session ends', () => {
+    it('forgets everything negotiated', () => {
       addAvailableCapabilities({ cap1: '' });
       markCapabilitiesRequested(['cap1']);
       markCapabilitiesAcknowledged(['cap1']);
       startCapNegotiation();
       setAwaitingMoreCaps(true);
 
-      resetCapabilityState();
+      endIrcSession();
 
       const state = getCapabilityState();
       expect(state.available.size).toBe(0);

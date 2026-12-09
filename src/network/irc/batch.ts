@@ -2,6 +2,7 @@
 
 import { type LabeledRequest } from '@/network/irc/labels';
 import { type ParsedIrcRawMessage } from '@shared/types';
+import { defineSessionState } from '@/network/irc/session';
 
 export interface BatchState {
   id: string;
@@ -30,19 +31,19 @@ const MAX_BATCH_MESSAGES = 10_000;
 const MAX_ACTIVE_BATCHES = 100;
 const BATCH_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
-const activeBatches = new Map<string, BatchState>();
+const activeBatches = defineSessionState(() => new Map<string, BatchState>());
 
 export const startBatch = (id: string, type: string, params: string[], request?: LabeledRequest, tags: Record<string, string> = {}): void => {
   const now = Date.now();
-  for (const [batchId, batch] of activeBatches) {
+  for (const [batchId, batch] of activeBatches()) {
     if (now - batch.startTime > BATCH_TIMEOUT_MS) {
-      activeBatches.delete(batchId);
+      activeBatches().delete(batchId);
     }
   }
 
-  if (activeBatches.size >= MAX_ACTIVE_BATCHES) { return; }
+  if (activeBatches().size >= MAX_ACTIVE_BATCHES) { return; }
 
-  activeBatches.set(id, {
+  activeBatches().set(id, {
     id,
     type,
     params,
@@ -50,18 +51,18 @@ export const startBatch = (id: string, type: string, params: string[], request?:
     startTime: now,
     request,
     tags,
-    parent: tags.batch !== undefined && activeBatches.has(tags.batch) ? tags.batch : undefined,
+    parent: tags.batch !== undefined && activeBatches().has(tags.batch) ? tags.batch : undefined,
   });
 };
 
 export const endBatch = (id: string): BatchState | undefined => {
-  const batch = activeBatches.get(id);
-  activeBatches.delete(id);
+  const batch = activeBatches().get(id);
+  activeBatches().delete(id);
   return batch;
 };
 
 export const addToBatch = (batchId: string, message: ParsedIrcRawMessage): boolean => {
-  const batch = activeBatches.get(batchId);
+  const batch = activeBatches().get(batchId);
   if (!batch) {
     return false;
   }
@@ -73,17 +74,14 @@ export const addToBatch = (batchId: string, message: ParsedIrcRawMessage): boole
 };
 
 export const getBatch = (id: string): BatchState | undefined => {
-  return activeBatches.get(id);
+  return activeBatches().get(id);
 };
 
 export const getMessageBatchId = (message: ParsedIrcRawMessage): string | undefined => {
   const batchId = message.tags.batch;
-  if (batchId && activeBatches.has(batchId)) {
+  if (batchId && activeBatches().has(batchId)) {
     return batchId;
   }
   return undefined;
 };
 
-export const clearAllBatches = (): void => {
-  activeBatches.clear();
-};

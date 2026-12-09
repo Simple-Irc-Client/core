@@ -6,6 +6,7 @@ import { Kernel } from '@/network/irc/kernel';
 import * as settingsFile from '@features/settings/store/settings';
 import * as channelsFile from '@features/channels/store/channels';
 import * as networkFile from '@/network/irc/network';
+import * as sessionFile from '@/network/irc/session';
 import * as stsFile from '@/network/irc/sts';
 import * as gatewaySessionFile from '@/network/irc/gatewaySession';
 import i18next from '@/app/i18n';
@@ -159,22 +160,22 @@ describe('kernel connection', () => {
       expect(reconnect).not.toHaveBeenCalled();
     });
 
-    it('ends the connection state in the one place every teardown uses', () => {
+    it('ends the IRC session', () => {
       vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => false);
-      const resetState = vi.spyOn(networkFile, 'resetConnectionState');
+      const endSession = vi.spyOn(sessionFile, 'endIrcSession');
 
       closeQuietly();
 
-      expect(resetState).toHaveBeenCalledOnce();
+      expect(endSession).toHaveBeenCalledOnce();
     });
 
-    it('keeps the connection state a gateway session can resume', () => {
+    it('keeps the IRC session a gateway can resume', () => {
       vi.spyOn(gatewaySessionFile, 'hasGatewaySession').mockImplementation(() => true);
-      const resetState = vi.spyOn(networkFile, 'resetConnectionState');
+      const endSession = vi.spyOn(sessionFile, 'endIrcSession');
 
       closeQuietly();
 
-      expect(resetState).not.toHaveBeenCalled();
+      expect(endSession).not.toHaveBeenCalled();
     });
   });
 

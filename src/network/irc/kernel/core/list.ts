@@ -1,6 +1,7 @@
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { isBouncerControlConnection } from '@/network/irc/bouncer';
 import { ircSendAlisListRequest, ircSendList } from '@/network/irc/network';
+import { defineSessionState } from '@/network/irc/session';
 import { showNumericReply, translateKnownText } from '@/network/irc/kernel/unhandled';
 import {
   getAlisMode,
@@ -19,19 +20,15 @@ const RPL_LIST = '322';
 const RPL_ENDOFLIST = '323';
 const ERR_UNKNOWNERROR = '400';
 
-let isChannelListRequested = false;
+const channelList = defineSessionState(() => ({ isRequested: false }));
 
 /** Once per connection, at the end of the registration burst: by then ISUPPORT tells the bouncer's own connection, which has no channels */
 export const requestChannelListOnRegistration = (): void => {
-  if (isChannelListRequested || isBouncerControlConnection()) {
+  if (channelList().isRequested || isBouncerControlConnection()) {
     return;
   }
-  isChannelListRequested = true;
+  channelList().isRequested = true;
   ircSendList();
-};
-
-export const resetChannelListRequest = (): void => {
-  isChannelListRequested = false;
 };
 
 // :insomnia.pirc.pl 321 dsfdsfdsfsdfdsfsdfaas Channel :Users  Name
