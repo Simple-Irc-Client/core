@@ -10,16 +10,13 @@ import { ContextMenu } from '@/shared/components/ContextMenu';
 import MainLayout from '@/layouts/MainLayout';
 import ThemeStyleInjector from '@features/themes/components/ThemeStyleInjector';
 import { useSettingsStore } from '@features/settings/store/settings';
+import { handleNoContextMenu } from '@shared/components/GlobalInputContextMenu';
 
 function App() {
   const isDarkMode = useSettingsStore((state) => state.isDarkMode);
 
   useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
 
   // Starts enabled user scripts once the scripts store rehydrates;
@@ -29,14 +26,17 @@ function App() {
   }, []);
 
   return (
-    <DrawersProvider>
-      <ContextMenuProvider>
-        <ContextMenu />
-        <ThemeStyleInjector />
-        <Network />
-        <MainLayout />
-      </ContextMenuProvider>
-    </DrawersProvider>
+    // Must wrap ContextMenu too: React bubbles through the component tree, not Radix's portal DOM
+    <div onContextMenu={handleNoContextMenu}>
+      <DrawersProvider>
+        <ContextMenuProvider>
+          <ContextMenu />
+          <ThemeStyleInjector />
+          <Network />
+          <MainLayout />
+        </ContextMenuProvider>
+      </DrawersProvider>
+    </div>
   );
 }
 

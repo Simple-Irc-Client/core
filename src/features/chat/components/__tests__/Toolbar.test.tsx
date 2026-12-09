@@ -7,7 +7,13 @@ import * as network from '@/network/irc/network';
 import * as users from '@features/users/store/users';
 import * as channelList from '@features/channels/store/channelList';
 import * as capabilities from '@/network/irc/capabilities';
-import { ChannelCategory } from '@shared/types';
+import * as ownMessages from '@features/chat/ownMessages';
+import { act } from '@testing-library/react';
+import { ChannelCategory, type Message, MessageCategory } from '@shared/types';
+import { clearAllReplies, getReplyTo, setReplyTo } from '@features/replies/store/replyTo';
+import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
+import { useShortcutsStore } from '@features/shortcuts/store/shortcuts';
+import { buttonVariants } from '@shared/components/ui/button';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -21,6 +27,8 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/network/irc/network', () => ({
   ircSendRawMessage: vi.fn(),
+  ircSendCommand: vi.fn(),
+  getMaxIrcMessageLength: () => 510,
   ircReconnect: vi.fn(),
 }));
 
@@ -42,6 +50,7 @@ vi.mock('@features/channels/store/channels', () => ({
 
 vi.mock('@/network/irc/capabilities', () => ({
   isCapabilityEnabled: vi.fn(),
+  getCapabilityValue: vi.fn(),
 }));
 
 let mockAwayMessages: unknown[] = [];
@@ -55,8 +64,8 @@ vi.mock('uuid', () => ({
 }));
 
 vi.mock('emoji-picker-react', () => ({
-  default: ({ onEmojiClick }: { onEmojiClick: (data: { emoji: string }) => void }) => (
-    <div data-testid="emoji-picker">
+  default: ({ onEmojiClick, colorScheme }: { onEmojiClick: (data: { emoji: string }) => void; colorScheme?: string }) => (
+    <div data-testid="emoji-picker" data-color-scheme={colorScheme}>
       <button type="button" onClick={() => onEmojiClick({ emoji: '😀' })} data-testid="emoji-grinning">
         😀
       </button>
@@ -66,6 +75,23 @@ vi.mock('emoji-picker-react', () => ({
     </div>
   ),
 }));
+
+const baseSettingsState = {
+  currentChannelName: '#test',
+  currentChannelCategory: ChannelCategory.channel,
+  nick: 'testUser',
+  currentUserFlags: [],
+  isConnected: true,
+  isAutoAway: false,
+  fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
+  setFontFormatting: vi.fn(),
+};
+
+const mockSettingsState = (overrides: Record<string, unknown>): void => {
+  vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
+    selector({ ...baseSettingsState, ...overrides } as unknown as settingsStore.SettingsStore)
+  );
+};
 
 describe('Toolbar', () => {
   beforeEach(() => {
@@ -89,18 +115,7 @@ describe('Toolbar', () => {
       })),
     });
 
-    vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-      selector({
-        currentChannelName: '#test',
-        currentChannelCategory: ChannelCategory.channel,
-        nick: 'testUser',
-        currentUserFlags: [],
-        isConnected: true,
-        isAutoAway: false,
-        fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        setFontFormatting: vi.fn(),
-      } as unknown as settingsStore.SettingsStore)
-    );
+    mockSettingsState({});
 
     vi.spyOn(settingsStore, 'getCurrentNick').mockReturnValue('testUser');
 
@@ -149,7 +164,7 @@ describe('Toolbar', () => {
       expect(form).not.toBeNull();
       fireEvent.submit(form as HTMLFormElement);
 
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('PRIVMSG #test :Hello world');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :Hello world', { window: '#test' });
     });
 
     it('should clear input after submission', () => {
@@ -164,6 +179,49 @@ describe('Toolbar', () => {
       expect(input).toHaveValue('');
     });
 
+    it('should send ||text|| as a spoiler', () => {
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'the end: ||he dies||' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :the end: \x0314,14he dies\x03', { window: '#test' });
+    });
+
+    it('should go back to the chosen color after a spoiler', () => {
+      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
+        selector({
+          currentChannelName: '#test',
+          currentChannelCategory: ChannelCategory.channel,
+          nick: 'testUser',
+          currentUserFlags: [],
+          isConnected: true,
+          isAutoAway: false,
+          fontFormatting: { colorCode: 4, bold: false, italic: false, underline: false },
+          setFontFormatting: vi.fn(),
+        } as unknown as settingsStore.SettingsStore)
+      );
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: '||a|| b' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :\x0304\x0314,14a\x0304,99 b\x03', { window: '#test' });
+    });
+
+    it('should not touch || in a command', () => {
+      vi.spyOn(ownMessages, 'showOwnCommandMessages').mockImplementation(() => {});
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: '/me ||x||' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :\x01ACTION ||x||\x01', { window: '#test' });
+    });
+
     it('should not send message when input is empty', () => {
       render(<Toolbar />);
 
@@ -171,7 +229,7 @@ describe('Toolbar', () => {
       const form = input.closest('form');
       fireEvent.submit(form as HTMLFormElement);
 
-      expect(network.ircSendRawMessage).not.toHaveBeenCalledWith(expect.stringContaining('PRIVMSG'));
+      expect(network.ircSendCommand).not.toHaveBeenCalledWith(expect.stringContaining('PRIVMSG'), expect.anything());
     });
   });
 
@@ -378,6 +436,20 @@ describe('Toolbar', () => {
       expect(emojiPicker).toBeInTheDocument();
     });
 
+    it.each([
+      [false, 'light'],
+      [true, 'dark'],
+    ])('should show the picker in the app\'s color scheme when dark mode is %s', async (isDarkMode, colorScheme) => {
+      const settings = vi.mocked(settingsStore.useSettingsStore).getMockImplementation();
+      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
+        settings?.((state) => selector({ ...state, isDarkMode } as settingsStore.SettingsStore)) as never);
+      render(<Toolbar />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'main.toolbar.emoticons' }));
+
+      expect(await screen.findByTestId('emoji-picker')).toHaveAttribute('data-color-scheme', colorScheme);
+    });
+
     it('should insert emoji into message input when clicking an emoji', async () => {
       render(<Toolbar />);
 
@@ -433,7 +505,7 @@ describe('Toolbar', () => {
       const form = input.closest('form');
       fireEvent.submit(form as HTMLFormElement);
 
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('PRIVMSG #test :😀');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :😀', { window: '#test' });
     });
   });
 
@@ -444,29 +516,75 @@ describe('Toolbar', () => {
       return buttons.find((btn) => btn.getAttribute('aria-haspopup') === 'menu');
     };
 
-    it('should render avatar with first letter of nick', () => {
+    it('shows a settings gear button like the other toolbar buttons while disconnected', () => {
+      mockSettingsState({ isConnected: false });
       render(<Toolbar />);
 
       const avatarButton = getAvatarButton();
-      expect(avatarButton).toBeInTheDocument();
-      expect(avatarButton?.textContent).toContain('T'); // First letter of 'testUser'
+      expect(avatarButton).toHaveClass(...buttonVariants({ variant: 'ghost', size: 'icon' }).split(' '));
+      expect(avatarButton?.querySelector('svg')).toHaveClass('lucide-settings');
+      expect(avatarButton?.textContent).toBe('');
     });
 
-    it('should display uppercase first letter', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'lowercase',
-          currentUserFlags: [],
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
-
+    it('colours the gear like its highlight while the menu is open', () => {
+      mockSettingsState({ isConnected: false });
       render(<Toolbar />);
 
-      const avatarButton = getAvatarButton();
-      expect(avatarButton?.textContent).toContain('L'); // Uppercase L
+      expect(getAvatarButton()).toHaveClass('data-[state=open]:bg-accent', 'data-[state=open]:text-accent-foreground');
+    });
+
+    it('shows the first letter of the nick, uppercased, while connected', () => {
+      mockSettingsState({ nick: 'lowercase' });
+      render(<Toolbar />);
+
+      expect(getAvatarButton()?.textContent).toBe('L');
+    });
+
+    it('shows the avatar photo once it has loaded', () => {
+      mockSettingsState({ currentUserAvatar: 'https://example.com/me.png' });
+      render(<Toolbar />);
+
+      fireEvent.load(screen.getByAltText('testUser'));
+
+      expect(screen.getByRole('img', { name: 'testUser' })).toBeVisible();
+    });
+
+    it('marks the avatar with a dropdown chevron while connected', () => {
+      render(<Toolbar />);
+
+      expect(screen.getByTestId('user-menu-chevron').querySelector('svg')).toHaveClass('lucide-chevron-down');
+    });
+
+    it('shows no chevron while disconnected', () => {
+      mockSettingsState({ isConnected: false });
+      render(<Toolbar />);
+
+      expect(screen.queryByTestId('user-menu-chevron')).not.toBeInTheDocument();
+    });
+
+    it('shows the nick when the server forced another one', () => {
+      mockSettingsState({ nick: 'piotr_', wantedNick: 'piotr' });
+      render(<Toolbar />);
+
+      expect(screen.getByTestId('user-menu-nick')).toHaveTextContent('piotr_');
+      expect(getAvatarButton()).toHaveAttribute('aria-label', 'main.toolbar.userMenuAs');
+    });
+
+    it('shortens a long forced nick in the middle, keeping its suffix', () => {
+      mockSettingsState({ nick: 'someone-with-a-long-nick_', wantedNick: 'someone-with-a-long-nick' });
+      render(<Toolbar />);
+
+      const nickLabel = screen.getByTestId('user-menu-nick');
+      expect(nickLabel).toHaveTextContent('someone-…g-nick_');
+      expect(nickLabel).toHaveAttribute('title', 'someone-with-a-long-nick_');
+    });
+
+    it('hides the nick on the wanted one', () => {
+      mockSettingsState({ nick: 'piotr', wantedNick: undefined });
+      render(<Toolbar />);
+
+      expect(screen.queryByTestId('user-menu-nick')).not.toBeInTheDocument();
+      expect(getAvatarButton()).toHaveAttribute('aria-label', 'main.toolbar.userMenu');
     });
 
     it('should open dropdown menu when clicking avatar', async () => {
@@ -628,7 +746,7 @@ describe('Toolbar', () => {
       // Message count badge on right (red)
       const messageBadge = avatarContainer?.querySelector('.bg-red-500');
       expect(messageBadge).toBeInTheDocument();
-      expect(messageBadge).toHaveClass('-right-1');
+      expect(messageBadge).toHaveClass('left-7');
     });
 
     it('should show away icon for auto-away status', () => {
@@ -774,6 +892,8 @@ describe('Toolbar', () => {
           isAutoAway: false,
           isConnected: true,
           setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
           fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
         } as unknown as settingsStore.SettingsStore)
       );
@@ -783,6 +903,8 @@ describe('Toolbar', () => {
         currentUserFlags: [],
         isConnected: true,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
     });
 
@@ -845,6 +967,8 @@ describe('Toolbar', () => {
           isAutoAway: true,
           isConnected: true,
           setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
           fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
         } as unknown as settingsStore.SettingsStore)
       );
@@ -853,6 +977,8 @@ describe('Toolbar', () => {
         currentUserFlags: ['away'],
         isConnected: true,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
 
       render(<Toolbar />);
@@ -878,6 +1004,8 @@ describe('Toolbar', () => {
           isAutoAway: false,
           isConnected: true,
           setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
           fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
         } as unknown as settingsStore.SettingsStore)
       );
@@ -886,6 +1014,8 @@ describe('Toolbar', () => {
         currentUserFlags: ['away'],
         isConnected: true,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
 
       render(<Toolbar />);
@@ -904,6 +1034,8 @@ describe('Toolbar', () => {
         currentUserFlags: ['away'],
         isConnected: true,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
 
       render(<Toolbar />);
@@ -920,6 +1052,8 @@ describe('Toolbar', () => {
         currentUserFlags: [],
         isConnected: false,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
 
       render(<Toolbar />);
@@ -942,6 +1076,8 @@ describe('Toolbar', () => {
           isAutoAway: true,
           isConnected: false,
           setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
           fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
         } as unknown as settingsStore.SettingsStore)
       );
@@ -950,6 +1086,8 @@ describe('Toolbar', () => {
         currentUserFlags: ['away'],
         isConnected: false,
         setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes: 15,
+          autoAwayMessage: '',
       } as unknown as settingsStore.SettingsStore);
 
       render(<Toolbar />);
@@ -961,6 +1099,89 @@ describe('Toolbar', () => {
 
       // Should NOT send AWAY command because not connected
       expect(network.ircSendRawMessage).not.toHaveBeenCalledWith('AWAY');
+    });
+      describe('with the user settings', () => {
+      const mockAutoAwaySettings = (autoAwayMinutes: number, autoAwayMessage = '') => {
+        const state = {
+          currentChannelName: '#test',
+          currentChannelCategory: ChannelCategory.channel,
+          nick: 'testUser',
+          currentUserFlags: [],
+          isAutoAway: false,
+          isConnected: true,
+          setIsAutoAway: mockSetIsAutoAway,
+          autoAwayMinutes,
+          autoAwayMessage,
+          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
+        } as unknown as settingsStore.SettingsStore;
+        vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) => selector(state));
+        vi.spyOn(settingsStore.useSettingsStore, 'getState').mockReturnValue(state);
+      };
+
+      it('goes away after the chosen time', () => {
+        mockAutoAwaySettings(5);
+        render(<Toolbar />);
+
+        vi.advanceTimersByTime(5 * 60 * 1000 - 1);
+        expect(network.ircSendRawMessage).not.toHaveBeenCalledWith('AWAY :currentUser.autoAway');
+
+        vi.advanceTimersByTime(1);
+        expect(network.ircSendRawMessage).toHaveBeenCalledWith('AWAY :currentUser.autoAway');
+      });
+
+      it('never goes away when turned off', () => {
+        mockAutoAwaySettings(0);
+        render(<Toolbar />);
+
+        vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+
+        expect(network.ircSendRawMessage).not.toHaveBeenCalledWith(expect.stringMatching(/^AWAY/));
+        expect(mockSetIsAutoAway).not.toHaveBeenCalled();
+      });
+
+      it('sends the user\'s own away message', () => {
+        mockAutoAwaySettings(5, '  out for lunch ');
+        render(<Toolbar />);
+
+        vi.advanceTimersByTime(5 * 60 * 1000);
+
+        expect(network.ircSendRawMessage).toHaveBeenCalledWith('AWAY :out for lunch');
+      });
+
+      it('sends the default message when the user\'s own is blank', () => {
+        mockAutoAwaySettings(5, '   ');
+        render(<Toolbar />);
+
+        vi.advanceTimersByTime(5 * 60 * 1000);
+
+        expect(network.ircSendRawMessage).toHaveBeenCalledWith('AWAY :currentUser.autoAway');
+      });
+
+      it('counts a changed time from the change', () => {
+        mockAutoAwaySettings(15);
+        const { rerender } = render(<Toolbar />);
+        vi.advanceTimersByTime(2 * 60 * 1000);
+
+        mockAutoAwaySettings(5);
+        rerender(<Toolbar />);
+        vi.advanceTimersByTime(4 * 60 * 1000);
+        expect(network.ircSendRawMessage).not.toHaveBeenCalledWith('AWAY :currentUser.autoAway');
+
+        vi.advanceTimersByTime(60 * 1000);
+        expect(network.ircSendRawMessage).toHaveBeenCalledExactlyOnceWith('AWAY :currentUser.autoAway');
+      });
+
+      it('stops the countdown when turned off', () => {
+        mockAutoAwaySettings(5);
+        const { rerender } = render(<Toolbar />);
+        vi.advanceTimersByTime(4 * 60 * 1000);
+
+        mockAutoAwaySettings(0);
+        rerender(<Toolbar />);
+        vi.advanceTimersByTime(60 * 60 * 1000);
+
+        expect(network.ircSendRawMessage).not.toHaveBeenCalledWith(expect.stringMatching(/^AWAY/));
+      });
     });
   });
 
@@ -1526,6 +1747,21 @@ describe('Toolbar', () => {
   });
 
   describe('Typing indicator', () => {
+    beforeEach(() => {
+      vi.spyOn(capabilities, 'isCapabilityEnabled').mockImplementation((cap) => cap === 'message-tags');
+    });
+
+    it('does not send typing notifications to a server without message-tags', () => {
+      vi.spyOn(capabilities, 'isCapabilityEnabled').mockReturnValue(false);
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'Hi' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(network.ircSendRawMessage).not.toHaveBeenCalledWith(expect.stringContaining('TAGMSG'));
+    });
+
     it('should send typing=active TAGMSG when user starts typing', () => {
       render(<Toolbar />);
 
@@ -1592,6 +1828,34 @@ describe('Toolbar', () => {
         expect.stringContaining('TAGMSG'),
         expect.anything()
       );
+    });
+
+    it('keeps text typed in Status in the input, unsent, and says it takes commands only', () => {
+      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
+        selector({
+          currentChannelName: 'Status',
+          currentChannelCategory: ChannelCategory.status,
+          nick: 'testUser',
+          currentUserFlags: [],
+          isConnected: true,
+          isAutoAway: false,
+          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
+        } as unknown as settingsStore.SettingsStore)
+      );
+
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'join #help' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+      expect(input).toHaveValue('join #help');
+      expect(mockSetAddMessage).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'main.toolbar.noMessagesHere',
+        target: 'Status',
+        category: MessageCategory.info,
+      }));
     });
 
     it('should not send typing TAGMSG for DEBUG_CHANNEL', () => {
@@ -1766,6 +2030,19 @@ describe('Toolbar', () => {
     });
   });
 
+  describe('Keyboard shortcuts menu item', () => {
+    it('should open the keyboard shortcuts list', async () => {
+      useShortcutsStore.setState({ openDialog: null });
+      const user = userEvent.setup();
+      render(<Toolbar />);
+
+      await user.click(screen.getByRole('button', { name: 'main.toolbar.userMenu' }));
+      await user.click(screen.getByText('currentUser.keyboardShortcuts'));
+
+      expect(useShortcutsStore.getState().openDialog).toBe('help');
+    });
+  });
+
   describe('Echo-message capability handling', () => {
     it('should add message locally when echo-message capability is NOT enabled', () => {
       vi.spyOn(capabilities, 'isCapabilityEnabled').mockReturnValue(false);
@@ -1814,7 +2091,7 @@ describe('Toolbar', () => {
       fireEvent.submit(form as HTMLFormElement);
 
       // PRIVMSG should still be sent to server
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('PRIVMSG #test :Hello world');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :Hello world', { window: '#test' });
     });
 
     it('should check specifically for echo-message capability', () => {
@@ -1830,6 +2107,30 @@ describe('Toolbar', () => {
 
       expect(mockIsCapabilityEnabled).toHaveBeenCalledWith('echo-message');
     });
+
+    it('shows what a command sends when the server does not echo it', () => {
+      const showOwn = vi.spyOn(ownMessages, 'showOwnCommandMessages').mockImplementation(() => {});
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: '/me waves' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(showOwn).toHaveBeenCalledWith('PRIVMSG #test :\x01ACTION waves\x01', '#test');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :\x01ACTION waves\x01', { window: '#test' });
+    });
+
+    it('leaves what a command sends to the echo when the server has echo-message', () => {
+      vi.spyOn(capabilities, 'isCapabilityEnabled').mockReturnValue(true);
+      const showOwn = vi.spyOn(ownMessages, 'showOwnCommandMessages').mockImplementation(() => {});
+      render(<Toolbar />);
+
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: '/me waves' } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+      expect(showOwn).not.toHaveBeenCalled();
+    });
   });
 
   describe('Unhappy paths', () => {
@@ -1843,7 +2144,7 @@ describe('Toolbar', () => {
       fireEvent.submit(form as HTMLFormElement);
 
       // Whitespace-only messages are not blocked — only truly empty strings are
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('PRIVMSG #test :   ');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('PRIVMSG #test :   ', { window: '#test' });
     });
 
     it('should route messages starting with / as commands, not PRIVMSG', () => {
@@ -1856,10 +2157,8 @@ describe('Toolbar', () => {
       fireEvent.submit(form as HTMLFormElement);
 
       // Should send raw command (lowercase, as typed), not PRIVMSG
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('join #newchannel');
-      expect(network.ircSendRawMessage).not.toHaveBeenCalledWith(
-        expect.stringContaining('PRIVMSG')
-      );
+      expect(network.ircSendCommand).toHaveBeenCalledWith('join #newchannel', { window: '#test' });
+      expect(network.ircSendCommand).not.toHaveBeenCalledWith(expect.stringContaining('PRIVMSG'), expect.anything());
     });
 
     it('should save draft on channel switch and restore on return', () => {
@@ -1917,6 +2216,316 @@ describe('Toolbar', () => {
       const badge = document.querySelector('[aria-label*="main.toolbar.awayMessageCount"]');
       expect(badge).toBeInTheDocument();
       expect(badge?.textContent).toBe('1');
+    });
+  });
+
+  describe('Replies', () => {
+    const question: Message = {
+      id: 'm1',
+      msgid: 'm1',
+      message: 'the question',
+      nick: 'alice',
+      target: '#test',
+      time: '2026-10-23T10:00:00.000Z',
+      category: MessageCategory.default,
+    };
+
+    const send = (text: string): void => {
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+    };
+
+    const withCapabilities = (...enabled: string[]): void => {
+      vi.spyOn(capabilities, 'isCapabilityEnabled').mockImplementation((cap) => enabled.includes(cap));
+    };
+
+    beforeEach(() => {
+      clearAllReplies();
+    });
+
+    it('shows the message being replied to above the input, and focuses it', () => {
+      render(<Toolbar />);
+
+      act(() => setReplyTo('#test', question));
+
+      expect(screen.getByText(/main.toolbar.replyingTo/)).toHaveTextContent('the question');
+      expect(screen.getByRole('textbox')).toHaveFocus();
+    });
+
+    it('keeps a spoiler hidden in the message being replied to', () => {
+      render(<Toolbar />);
+
+      act(() => setReplyTo('#test', { ...question, message: 'it was \x0314,14the butler\x03' }));
+
+      expect(screen.getByText(/main.toolbar.replyingTo/)).toHaveTextContent('it was ▒▒▒');
+      expect(screen.getByText(/main.toolbar.replyingTo/)).not.toHaveTextContent('butler');
+    });
+
+    it('cancels the reply from its bar or with Escape', () => {
+      render(<Toolbar />);
+      act(() => setReplyTo('#test', question));
+
+      fireEvent.click(screen.getByRole('button', { name: 'main.toolbar.cancelReply' }));
+      expect(getReplyTo('#test')).toBeUndefined();
+      expect(screen.queryByText(/main.toolbar.replyingTo/)).not.toBeInTheDocument();
+
+      act(() => setReplyTo('#test', question));
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+      expect(getReplyTo('#test')).toBeUndefined();
+    });
+
+    it('refers to the message by its msgid where the server relays message tags', () => {
+      withCapabilities('message-tags');
+      setReplyTo('#test', question);
+      render(<Toolbar />);
+
+      send('the answer');
+
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith('@+draft/reply=m1 PRIVMSG #test :the answer', { window: '#test' });
+      expect(mockSetAddMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'the answer', replyTo: 'm1' }));
+      expect(getReplyTo('#test')).toBeUndefined();
+    });
+
+    it('waits for the echo to show it where the server echoes', () => {
+      withCapabilities('message-tags', 'echo-message');
+      setReplyTo('#test', question);
+      render(<Toolbar />);
+
+      send('the answer');
+
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith('@+draft/reply=m1 PRIVMSG #test :the answer', { window: '#test' });
+      expect(mockSetAddMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a server without message tags', () => withCapabilities(), question],
+      ['a server that drops the reply tag', () => {
+        withCapabilities('message-tags');
+        vi.spyOn(settingsStore, 'getClientTagDeny').mockReturnValue(['draft/reply']);
+      }, question],
+      ['a message without a msgid', () => withCapabilities('message-tags'), { ...question, msgid: undefined }],
+    ])('quotes the message on a line of its own on %s', (_case, arrange, replied) => {
+      arrange();
+      setReplyTo('#test', replied);
+      render(<Toolbar />);
+
+      send('the answer');
+
+      expect(vi.mocked(network.ircSendCommand).mock.calls).toEqual([
+        ['PRIVMSG #test :> <alice> the question', { window: '#test' }],
+        ['PRIVMSG #test :the answer', { window: '#test' }],
+      ]);
+      expect(mockSetAddMessage.mock.calls.map(([message]) => [(message as Message).message, (message as Message).replyTo])).toEqual([
+        ['> <alice> the question', undefined],
+        ['the answer', undefined],
+      ]);
+    });
+
+    it('keeps the reply while a command is sent', () => {
+      setReplyTo('#test', question);
+      render(<Toolbar />);
+
+      send('/join #other');
+
+      expect(getReplyTo('#test')).toBe(question);
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith(expect.not.stringContaining('draft/reply'), { window: '#test' });
+    });
+
+    it('sets the reply aside in an encrypted conversation', () => {
+      setReplyTo('#test', question);
+      useE2eeStore.setState({ sessions: { [getSessionKey('#test')]: { state: E2eeState.active } as E2eeSession } });
+
+      render(<Toolbar />);
+
+      expect(screen.queryByText(/main.toolbar.replyingTo/)).not.toBeInTheDocument();
+      act(() => useE2eeStore.setState({ sessions: {} }));
+      expect(screen.getByText(/main.toolbar.replyingTo/)).toBeInTheDocument();
+    });
+
+    it('keeps the reply of each window to itself', () => {
+      setReplyTo('#other', question);
+      render(<Toolbar />);
+
+      expect(screen.queryByText(/main.toolbar.replyingTo/)).not.toBeInTheDocument();
+      send('not an answer');
+
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith('PRIVMSG #test :not an answer', { window: '#test' });
+      expect(getReplyTo('#other')).toBe(question);
+    });
+  });
+
+  describe('Multi-line messages', () => {
+    beforeEach(() => {
+      clearAllReplies();
+    });
+
+    const type = (text: string): HTMLTextAreaElement => {
+      const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+      fireEvent.change(input, { target: { value: text } });
+      return input;
+    };
+
+    const send = (text: string): void => {
+      fireEvent.submit(type(text).closest('form') as HTMLFormElement);
+    };
+
+    const withMultiline = (...others: string[]): void => {
+      vi.spyOn(capabilities, 'isCapabilityEnabled').mockImplementation((cap) => ['batch', 'draft/multiline', ...others].includes(cap));
+      vi.spyOn(capabilities, 'getCapabilityValue').mockImplementation((cap) => (cap === 'draft/multiline' ? 'max-bytes=4096,max-lines=100' : undefined));
+    };
+
+    /** The reference of the batch the client opened */
+    const sentReference = (): string => {
+      const command = vi.mocked(network.ircSendCommand).mock.calls[0]?.[0] ?? '';
+      return /BATCH \+(\S+)/.exec(command)?.[1] ?? '';
+    };
+
+    it('sends with Enter', () => {
+      render(<Toolbar />);
+      const input = type('hello');
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith('PRIVMSG #test :hello', { window: '#test' });
+      expect(input).toHaveValue('');
+    });
+
+    it('starts a new line with Shift+Enter', () => {
+      render(<Toolbar />);
+      const input = type('hello');
+
+      const notPrevented = fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+
+      expect(notPrevented).toBe(true);
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+    });
+
+    it('does not send with the Enter that confirms an IME composition', () => {
+      render(<Toolbar />);
+      const input = type('かな');
+
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+      expect(input).toHaveValue('かな');
+    });
+
+    it('sends the lines as one draft/multiline batch and shows them as one message', () => {
+      withMultiline();
+      render(<Toolbar />);
+
+      send('first\n\nsecond');
+
+      const reference = sentReference();
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith(`BATCH +${reference} draft/multiline #test`, { window: '#test' });
+      expect(vi.mocked(network.ircSendRawMessage).mock.calls).toEqual([
+        [`@batch=${reference} PRIVMSG #test :first`],
+        [`@batch=${reference} PRIVMSG #test :`],
+        [`@batch=${reference} PRIVMSG #test :second`],
+        [`BATCH -${reference}`],
+      ]);
+      expect(mockSetAddMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'first\n\nsecond', target: '#test' }));
+    });
+
+    it('waits for the echo of the batch where the server echoes', () => {
+      withMultiline('echo-message');
+      render(<Toolbar />);
+
+      send('first\nsecond');
+
+      expect(network.ircSendCommand).toHaveBeenCalledTimes(1);
+      expect(mockSetAddMessage).not.toHaveBeenCalled();
+    });
+
+    it('puts the reply tag on the opening line of the batch', () => {
+      withMultiline('message-tags');
+      vi.spyOn(settingsStore, 'getClientTagDeny').mockReturnValue([]);
+      setReplyTo('#test', { id: 'm1', msgid: 'm1', message: 'question', nick: 'alice', target: '#test', time: '2026-10-23T10:00:00.000Z', category: MessageCategory.default });
+      render(<Toolbar />);
+
+      send('first\nsecond');
+
+      expect(network.ircSendCommand).toHaveBeenCalledExactlyOnceWith(`@+draft/reply=m1 BATCH +${sentReference()} draft/multiline #test`, { window: '#test' });
+      expect(mockSetAddMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'first\nsecond', replyTo: 'm1' }));
+    });
+
+    it('sends each line as its own message without draft/multiline', () => {
+      render(<Toolbar />);
+
+      send('first\n\nsecond\n');
+
+      expect(vi.mocked(network.ircSendCommand).mock.calls).toEqual([
+        ['PRIVMSG #test :first', { window: '#test' }],
+        ['PRIVMSG #test :second', { window: '#test' }],
+      ]);
+      expect(network.ircSendRawMessage).not.toHaveBeenCalled();
+      expect(mockSetAddMessage.mock.calls.map(([message]) => (message as Message).message)).toEqual(['first', 'second']);
+    });
+
+    it('formats each line on its own', () => {
+      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
+        selector({
+          currentChannelName: '#test',
+          currentChannelCategory: ChannelCategory.channel,
+          nick: 'testUser',
+          currentUserFlags: [],
+          isConnected: true,
+          isAutoAway: false,
+          fontFormatting: { colorCode: null, bold: true, italic: false, underline: false },
+          setFontFormatting: vi.fn(),
+        } as unknown as settingsStore.SettingsStore)
+      );
+      render(<Toolbar />);
+
+      send('first\n\nsecond');
+
+      expect(vi.mocked(network.ircSendCommand).mock.calls.map(([command]) => command)).toEqual([
+        'PRIVMSG #test :\x02first\x02',
+        'PRIVMSG #test :\x02second\x02',
+      ]);
+    });
+
+    it('sends nothing for blank lines only and keeps them in the input', () => {
+      render(<Toolbar />);
+
+      send('\n\n');
+
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox')).toHaveValue('\n\n');
+    });
+
+    it('moves through the lines with the arrows, and through the history from the first and last line', () => {
+      render(<Toolbar />);
+      send('earlier');
+      const input = type('one\ntwo');
+
+      input.setSelectionRange(5, 5);
+      expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+      expect(input).toHaveValue('one\ntwo');
+
+      input.setSelectionRange(1, 1);
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true);
+      expect(input).toHaveValue('one\ntwo');
+
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(input).toHaveValue('earlier');
+
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(input).toHaveValue('one\ntwo');
+    });
+
+    it('completes the word on the line being typed', () => {
+      vi.spyOn(users, 'useUsersStore').mockImplementation((selector) =>
+        selector({ users: [{ nick: 'alice', ident: 'alice', hostname: 'host', flags: [], channels: [{ name: '#test', flags: [], maxPermission: 0 }] }] } as unknown as ReturnType<typeof users.useUsersStore.getState>)
+      );
+      render(<Toolbar />);
+      const input = type('hello\nal');
+
+      fireEvent.keyUp(input, { key: 'l' });
+      fireEvent.keyDown(input, { key: 'Tab' });
+
+      expect(input).toHaveValue('hello\nalice ');
     });
   });
 });

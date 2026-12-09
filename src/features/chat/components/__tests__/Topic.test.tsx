@@ -3,11 +3,13 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Topic from '../Topic';
 import * as DrawersContext from '@/providers/DrawersContext';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as settingsStore from '@features/settings/store/settings';
 import * as usersStore from '@features/users/store/users';
 import * as channelsStore from '@features/channels/store/channels';
 import * as network from '@/network/irc/network';
 import { IRC_FORMAT } from '@/shared/lib/ircFormatting';
+import { useShortcutsStore } from '@features/shortcuts/store/shortcuts';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -32,7 +34,7 @@ vi.mock('@shared/components/ui/tooltip', () => ({
 }));
 
 vi.mock('@/network/irc/network', () => ({
-  ircSendRawMessage: vi.fn(),
+  ircSendCommand: vi.fn(),
 }));
 
 vi.mock('@features/channels/store/channels', () => ({
@@ -59,21 +61,23 @@ describe('Topic', () => {
     userFlags?: string[];
     isChannelsDrawerOpen?: boolean;
     isUsersDrawerOpen?: boolean;
+    timeFormat?: settingsStore.TimeFormat;
+    showSeconds?: boolean;
   } = {}) => {
     const { topic = '', currentChannelName = '#test', currentChannelCategory = 'channel', userFlags = [], isChannelsDrawerOpen = false, isUsersDrawerOpen = false } = overrides;
 
     vi.spyOn(DrawersContext, 'useChannelsDrawer').mockReturnValue({
       isChannelsDrawerOpen,
-      setChannelsDrawerStatus: mockSetChannelsDrawerStatus,
+      toggleChannelsDrawer: mockSetChannelsDrawerStatus,
     });
 
     vi.spyOn(DrawersContext, 'useUsersDrawer').mockReturnValue({
       isUsersDrawerOpen,
-      setUsersDrawerStatus: vi.fn(),
+      toggleUsersDrawer: vi.fn(),
     });
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({ topic, messages: [], users: [], typing: [], setUpdateTopic: vi.fn(), setUpdateMessages: vi.fn(), setUpdateUsers: vi.fn(), setUpdateTyping: vi.fn(), setClearAll: vi.fn() })
+      selector(currentStoreState({ topic }))
     );
 
     vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
@@ -81,6 +85,8 @@ describe('Topic', () => {
         currentChannelName,
         currentChannelCategory,
         isConnected: true,
+        timeFormat: overrides.timeFormat ?? '24h',
+        showSeconds: overrides.showSeconds ?? false,
       } as unknown as settingsStore.SettingsStore)
     );
 
@@ -129,6 +135,29 @@ describe('Topic', () => {
 
       const input = screen.getByRole('textbox');
       expect(input).toHaveValue('');
+    });
+  });
+
+  describe('Message search', () => {
+    beforeEach(() => {
+      useShortcutsStore.setState({ openDialog: null });
+    });
+
+    it.each([['a channel', '#test', 'channel'], ['Status', 'Status', 'status']])('should open message search from %s', (_case, currentChannelName, currentChannelCategory) => {
+      setupMocks({ currentChannelName, currentChannelCategory });
+
+      render(<Topic />);
+      fireEvent.click(screen.getByRole('button', { name: 'search.open' }));
+
+      expect(useShortcutsStore.getState().openDialog).toBe('search');
+    });
+
+    it('should not offer search while a drawer is open', () => {
+      setupMocks({ isChannelsDrawerOpen: true });
+
+      render(<Topic />);
+
+      expect(screen.queryByRole('button', { name: 'search.open' })).not.toBeInTheDocument();
     });
   });
 
@@ -209,7 +238,7 @@ describe('Topic', () => {
       fireEvent.change(input, { target: { value: 'New Topic' } });
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons.length).toBe(4); // Menu button + Save button + Settings button + Users button
+      expect(buttons.length).toBe(6); // Menu button + Save button + Search button + Settings button + Encryption hint + Users button
     });
 
     it('should not show save button when topic is unchanged', () => {
@@ -218,7 +247,7 @@ describe('Topic', () => {
       render(<Topic />);
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons.length).toBe(3); // Menu button + Settings button + Users button (no save)
+      expect(buttons.length).toBe(5); // Menu button + Search button + Settings button + Encryption hint + Users button (no save)
     });
 
     it('should not show save button when user cannot edit', () => {
@@ -230,11 +259,24 @@ describe('Topic', () => {
       // The save button should not appear regardless
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons.length).toBe(2); // Menu button + Users button
+      expect(buttons.length).toBe(4); // Menu button + Search button + Encryption hint + Users button
     });
   });
 
   describe('Saving topic', () => {
+    it('should drop an unsaved edit when switching to a channel with the same topic', () => {
+      setupMocks({ topic: 'Shared Topic', currentChannelName: '#first', userFlags: ['o'] });
+      const { rerender } = render(<Topic />);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Meant for #first' } });
+
+      setupMocks({ topic: 'Shared Topic', currentChannelName: '#second', userFlags: ['o'] });
+      rerender(<Topic />);
+
+      expect(screen.getByRole('textbox')).toHaveValue('Shared Topic');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+    });
+
     it('should send TOPIC command when save button is clicked', () => {
       setupMocks({ topic: 'Original Topic', currentChannelName: '#mychannel', userFlags: ['o'] });
 
@@ -244,10 +286,10 @@ describe('Topic', () => {
       fireEvent.change(input, { target: { value: 'New Topic' } });
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(4); // Menu + Save + Settings + Users
+      expect(buttons).toHaveLength(6); // Menu + Save + Search + Settings + Encryption hint + Users
       fireEvent.click(buttons[1] as HTMLElement); // Save button is second
 
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('TOPIC #mychannel :New Topic');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('TOPIC #mychannel :New Topic', { window: '#mychannel' });
     });
 
     it('should send TOPIC command when Enter is pressed', () => {
@@ -259,7 +301,7 @@ describe('Topic', () => {
       fireEvent.change(input, { target: { value: 'New Topic' } });
       fireEvent.keyDown(input, { key: 'Enter' });
 
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('TOPIC #mychannel :New Topic');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('TOPIC #mychannel :New Topic', { window: '#mychannel' });
     });
 
     it('should not show input when user cannot edit (no keypress possible)', () => {
@@ -269,7 +311,7 @@ describe('Topic', () => {
 
       // No input is rendered when user cannot edit
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-      expect(network.ircSendRawMessage).not.toHaveBeenCalled();
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
     });
 
     it('should not send TOPIC command when topic is unchanged', () => {
@@ -280,7 +322,7 @@ describe('Topic', () => {
       const input = screen.getByRole('textbox');
       fireEvent.keyDown(input, { key: 'Enter' });
 
-      expect(network.ircSendRawMessage).not.toHaveBeenCalled();
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
     });
 
     it('should not send TOPIC command on other key presses', () => {
@@ -292,18 +334,18 @@ describe('Topic', () => {
       fireEvent.change(input, { target: { value: 'New Topic' } });
       fireEvent.keyDown(input, { key: 'Escape' });
 
-      expect(network.ircSendRawMessage).not.toHaveBeenCalled();
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
     });
   });
 
   describe('Menu button', () => {
-    it('should call setChannelsDrawerStatus when menu button is clicked', () => {
+    it('should call toggleChannelsDrawer when menu button is clicked', () => {
       setupMocks();
 
       render(<Topic />);
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(2); // Menu + Users (no settings without permissions)
+      expect(buttons).toHaveLength(4); // Menu + Search + Encryption hint + Users (no settings without permissions)
       fireEvent.click(buttons[0] as HTMLElement);
 
       expect(mockSetChannelsDrawerStatus).toHaveBeenCalledTimes(1);
@@ -326,7 +368,7 @@ describe('Topic', () => {
       render(<Topic />);
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(1);
+      expect(buttons).toHaveLength(2); // Menu + Search
     });
   });
 
@@ -346,7 +388,7 @@ describe('Topic', () => {
       render(<Topic />);
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(1);
+      expect(buttons).toHaveLength(2); // Menu + Search
     });
   });
 
@@ -359,6 +401,16 @@ describe('Topic', () => {
       render(<Topic />);
 
       expect(screen.getByText(/Set by admin on/)).toBeInTheDocument();
+    });
+
+    it('should show when it was set in the user\'s time format', () => {
+      setupMocks({ topic: 'Test Topic', userFlags: ['o'], timeFormat: '12h', showSeconds: true });
+      vi.mocked(channelsStore.getTopicSetBy).mockReturnValue('admin');
+      vi.mocked(channelsStore.getTopicTime).mockReturnValue(new Date(2026, 9, 24, 22, 40, 9).getTime() / 1000);
+
+      render(<Topic />);
+
+      expect(screen.getByText('Set by admin on 24 Oct 2026 10:40:09 PM')).toBeInTheDocument();
     });
 
     it('should not render tooltip content when topicSetBy is empty', () => {
@@ -424,7 +476,7 @@ describe('Topic', () => {
       const { container } = render(<Topic />);
 
       const boldSpan = container.querySelector('span[style*="font-weight"]');
-      expect(boldSpan).toHaveStyle({ fontWeight: 'bold' });
+      expect(boldSpan).toHaveStyle({ fontWeight: '700' });
       expect(boldSpan?.textContent).toBe('bold topic');
     });
 
@@ -500,7 +552,7 @@ describe('Topic', () => {
       const { container } = render(<Topic />);
 
       const styledSpan = container.querySelector('span[style*="font-weight"]');
-      expect(styledSpan).toHaveStyle({ fontWeight: 'bold', fontStyle: 'italic' });
+      expect(styledSpan).toHaveStyle({ fontWeight: '700', fontStyle: 'italic' });
     });
 
     it('should reset formatting after reset code', () => {
@@ -509,7 +561,7 @@ describe('Topic', () => {
       const { container } = render(<Topic />);
 
       const boldSpan = container.querySelector('span[style*="font-weight"]');
-      expect(boldSpan).toHaveStyle({ fontWeight: 'bold' });
+      expect(boldSpan).toHaveStyle({ fontWeight: '700' });
       expect(boldSpan?.textContent).toBe('bold');
 
       // The entire text content should be preserved
@@ -595,7 +647,7 @@ describe('Topic', () => {
       render(<Topic />);
 
       const buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(3); // Menu + Settings + Users
+      expect(buttons).toHaveLength(5); // Menu + Search + Settings + Encryption hint + Users
     });
   });
 
@@ -609,7 +661,7 @@ describe('Topic', () => {
       fireEvent.change(input, { target: { value: '' } });
       fireEvent.keyDown(input, { key: 'Enter' });
 
-      expect(network.ircSendRawMessage).toHaveBeenCalledWith('TOPIC #mychannel :');
+      expect(network.ircSendCommand).toHaveBeenCalledWith('TOPIC #mychannel :', { window: '#mychannel' });
     });
 
     it('should hide save button when topic is edited back to original', () => {
@@ -622,12 +674,12 @@ describe('Topic', () => {
       // Edit topic
       fireEvent.change(input, { target: { value: 'Changed' } });
       let buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(4); // Menu + Save + Settings + Users
+      expect(buttons).toHaveLength(6); // Menu + Save + Search + Settings + Encryption hint + Users
 
       // Restore to original
       fireEvent.change(input, { target: { value: 'Original Topic' } });
       buttons = screen.getAllByRole('button');
-      expect(buttons).toHaveLength(3); // Menu + Settings + Users (no save)
+      expect(buttons).toHaveLength(5); // Menu + Search + Settings + Encryption hint + Users (no save)
     });
 
     it('should not render topic input for priv channel category', () => {

@@ -1,22 +1,17 @@
-/**
- * IRCv3 Capability Negotiation
- * https://ircv3.net/specs/extensions/capability-negotiation.html
- */
+// https://ircv3.net/specs/extensions/capability-negotiation.html
+
+import { defineSessionState } from '@/network/irc/session';
 
 export interface CapabilityState {
-  /** Capabilities advertised by the server with their values */
   available: Map<string, string>;
-  /** Capabilities we have requested */
   requested: Set<string>;
-  /** Capabilities the server has acknowledged */
   acknowledged: Set<string>;
-  /** Whether CAP negotiation is in progress */
   negotiating: boolean;
-  /** Whether we're waiting for more CAP LS lines (multiline) */
+  /** Multiline CAP LS */
   awaitingMoreCaps: boolean;
 }
 
-/** Capabilities we want to enable, in priority order */
+/** In priority order */
 export const DESIRED_CAPABILITIES = [
   // Core message features
   'message-tags',
@@ -24,6 +19,10 @@ export const DESIRED_CAPABILITIES = [
   'batch',
   'labeled-response',
   'echo-message',
+  'draft/multiline',
+  'draft/message-redaction',
+  // Our messages sent from other clients on the same bouncer
+  'znc.in/self-message',
 
   // User tracking
   'away-notify',
@@ -40,11 +39,20 @@ export const DESIRED_CAPABILITIES = [
   // Authentication
   'sasl',
 
+  // Away status set before registration completes
+  'draft/pre-away',
+
   // Capability management
   'cap-notify',
 
+  // Bouncer networks (soju)
+  'soju.im/bouncer-networks',
+  'soju.im/bouncer-networks-notify',
+
   // History (draft)
   'draft/chathistory',
+  'draft/event-playback',
+  'draft/read-marker',
 
   // Metadata (draft)
   'draft/metadata-2',
@@ -55,7 +63,6 @@ export const DESIRED_CAPABILITIES = [
   'draft/extended-monitor',
 ];
 
-/** Create initial capability state */
 export const createCapabilityState = (): CapabilityState => ({
   available: new Map(),
   requested: new Set(),
@@ -64,87 +71,71 @@ export const createCapabilityState = (): CapabilityState => ({
   awaitingMoreCaps: false,
 });
 
-// Global capability state
-let capabilityState = createCapabilityState();
+const capabilityState = defineSessionState(createCapabilityState);
 
-/** Get current capability state */
-export const getCapabilityState = (): CapabilityState => capabilityState;
+export const getCapabilityState = (): CapabilityState => capabilityState();
 
-/** Reset capability state (on disconnect) */
-export const resetCapabilityState = (): void => {
-  capabilityState = createCapabilityState();
-};
-
-/** Start CAP negotiation */
 export const startCapNegotiation = (): void => {
-  capabilityState.negotiating = true;
-  capabilityState.awaitingMoreCaps = false;
+  capabilityState().negotiating = true;
+  capabilityState().awaitingMoreCaps = false;
 };
 
-/** Set whether we're awaiting more CAP LS lines */
+/** Registration's CAP negotiation is still open: CAP END has not been sent. */
+export const isCapNegotiating = (): boolean => capabilityState().negotiating;
+
 export const setAwaitingMoreCaps = (awaiting: boolean): void => {
-  capabilityState.awaitingMoreCaps = awaiting;
+  capabilityState().awaitingMoreCaps = awaiting;
 };
 
-/** Add available capabilities from server CAP LS response */
 export const addAvailableCapabilities = (caps: Record<string, string>): void => {
   for (const [key, value] of Object.entries(caps)) {
-    capabilityState.available.set(key, value);
+    capabilityState().available.set(key, value);
   }
 };
 
-/** Mark capabilities as requested */
 export const markCapabilitiesRequested = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.requested.add(cap);
+    capabilityState().requested.add(cap);
   }
 };
 
-/** Mark capabilities as acknowledged by server */
 export const markCapabilitiesAcknowledged = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.acknowledged.add(cap);
+    capabilityState().acknowledged.add(cap);
   }
 };
 
-/** Remove capabilities (CAP DEL) */
+/** CAP DEL */
 export const removeCapabilities = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.available.delete(cap);
-    capabilityState.acknowledged.delete(cap);
+    capabilityState().available.delete(cap);
+    capabilityState().acknowledged.delete(cap);
   }
 };
 
-/** End CAP negotiation */
 export const endCapNegotiation = (): void => {
-  capabilityState.negotiating = false;
-  capabilityState.awaitingMoreCaps = false;
+  capabilityState().negotiating = false;
+  capabilityState().awaitingMoreCaps = false;
 };
 
-/** Check if a capability is available on the server */
 export const isCapabilityAvailable = (cap: string): boolean => {
-  return capabilityState.available.has(cap);
+  return capabilityState().available.has(cap);
 };
 
-/** Check if a capability has been acknowledged */
 export const isCapabilityEnabled = (cap: string): boolean => {
-  return capabilityState.acknowledged.has(cap);
+  return capabilityState().acknowledged.has(cap);
 };
 
-/** Get the value of an available capability (e.g., sasl=PLAIN,EXTERNAL) */
+/** e.g. sasl=PLAIN,EXTERNAL */
 export const getCapabilityValue = (cap: string): string | undefined => {
-  return capabilityState.available.get(cap);
+  return capabilityState().available.get(cap);
 };
 
-/**
- * Get list of capabilities to request from server
- * Only requests capabilities that are both desired and available
- */
 export const getCapabilitiesToRequest = (): string[] => {
   const toRequest: string[] = [];
 
   for (const cap of DESIRED_CAPABILITIES) {
-    if (capabilityState.available.has(cap) && !capabilityState.acknowledged.has(cap)) {
+    if (capabilityState().available.has(cap) && !capabilityState().acknowledged.has(cap)) {
       toRequest.push(cap);
     }
   }
@@ -152,14 +143,10 @@ export const getCapabilitiesToRequest = (): string[] => {
   return toRequest;
 };
 
-/**
- * Parse CAP LS/LIST response into key-value pairs
- * Handles format like: "cap1 cap2=value cap3=value1,value2"
- */
+/** "cap1 cap2=value cap3=value1,value2" */
 export const parseCapabilityList = (capString: string): Record<string, string> => {
   const caps: Record<string, string> = {};
 
-  // Remove leading colon if present
   const cleanString = capString.startsWith(':') ? capString.substring(1) : capString;
   const capList = cleanString.split(' ');
 
@@ -179,28 +166,7 @@ export const parseCapabilityList = (capString: string): Record<string, string> =
   return caps;
 };
 
-/**
- * Parse SASL mechanisms from capability value
- * e.g., "EXTERNAL,PLAIN" -> ["EXTERNAL", "PLAIN"]
- */
 export const parseSaslMechanisms = (value: string): string[] => {
   if (!value) return ['PLAIN']; // Default to PLAIN if no mechanisms specified
   return value.split(',').filter((m) => m.length > 0);
-};
-
-/**
- * Check if we should use SASL authentication
- */
-export const shouldUseSasl = (): boolean => {
-  return isCapabilityEnabled('sasl');
-};
-
-/**
- * Get supported SASL mechanisms (returns available mechanisms we support)
- */
-export const getSupportedSaslMechanisms = (): string[] => {
-  const serverMechanisms = parseSaslMechanisms(getCapabilityValue('sasl') ?? '');
-  // We support PLAIN and EXTERNAL
-  const supportedByClient = new Set(['PLAIN', 'EXTERNAL']);
-  return serverMechanisms.filter((m) => supportedByClient.has(m));
 };

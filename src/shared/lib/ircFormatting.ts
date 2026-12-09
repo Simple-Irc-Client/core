@@ -1,5 +1,5 @@
 import React from 'react';
-import { isSafeCssColor } from './utils';
+import { ensureReadableColor, isSafeCssColor } from './utils';
 
 // IRC formatting control characters
 export const IRC_FORMAT = {
@@ -75,9 +75,7 @@ function getColorFromCode(code: number): string | null {
   if (code >= 16 && code <= 98) {
     return IRC_EXTENDED_COLORS[code] ?? null;
   }
-  if (code === 99) {
-    return null; // Default/transparent
-  }
+  // 99 is "default/transparent"; anything else out of range has no color
   return null;
 }
 
@@ -164,9 +162,7 @@ export function parseIrcFormatting(text: string): FormattedSegment[] {
         flushSegment();
         i++; // Skip the color control character
 
-        // Parse foreground color (1-2 digits)
         let fgStr = '';
-        // Read up to 2 digits for foreground
         if (i < text.length && /\d/.test(text[i] as string)) {
           fgStr += text[i];
           i++;
@@ -180,23 +176,16 @@ export function parseIrcFormatting(text: string): FormattedSegment[] {
           const fg = Number.parseInt(fgStr, 10);
           currentState.foreground = getColorFromCode(fg);
 
-          // Check for background color
-          if (i < text.length && text[i] === ',') {
+          // A comma without a background color after it is text, not part of the code
+          if (text[i] === ',' && /\d/.test(text[i + 1] ?? '')) {
             i++; // Skip comma
-            let bgStr = '';
-            // Read up to 2 digits for background
+            let bgStr = text[i] as string;
+            i++;
             if (i < text.length && /\d/.test(text[i] as string)) {
               bgStr += text[i];
               i++;
-              if (i < text.length && /\d/.test(text[i] as string)) {
-                bgStr += text[i];
-                i++;
-              }
             }
-            if (bgStr.length > 0) {
-              const bg = Number.parseInt(bgStr, 10);
-              currentState.background = getColorFromCode(bg);
-            }
+            currentState.background = getColorFromCode(Number.parseInt(bgStr, 10));
           }
         } else {
           // Color code without numbers resets colors
@@ -210,18 +199,13 @@ export function parseIrcFormatting(text: string): FormattedSegment[] {
         flushSegment();
         i++; // Skip the hex color control character
 
-        // Parse 6 hex digits for foreground
         if (i + 6 <= text.length && /^[0-9A-Fa-f]{6}$/.test(text.slice(i, i + 6))) {
           currentState.foreground = '#' + text.slice(i, i + 6);
           i += 6;
 
-          // Check for background hex color
-          if (i < text.length && text[i] === ',') {
-            i++; // Skip comma
-            if (i + 6 <= text.length && /^[0-9A-Fa-f]{6}$/.test(text.slice(i, i + 6))) {
-              currentState.background = '#' + text.slice(i, i + 6);
-              i += 6;
-            }
+          if (text[i] === ',' && /^[0-9A-Fa-f]{6}$/.test(text.slice(i + 1, i + 7))) {
+            currentState.background = '#' + text.slice(i + 1, i + 7);
+            i += 7;
           }
         }
         break;
@@ -244,18 +228,12 @@ export function hasIrcFormatting(text: string): boolean {
 }
 
 export function stripIrcFormatting(text: string): string {
-  // Remove all formatting codes
   let result = text;
 
-  // Remove color codes with their arguments
+  // Both color codes in one pass: removing one kind first could join what follows into a code of the other
   // eslint-disable-next-line no-control-regex
-  result = result.replace(/\x03(\d{1,2}(,\d{1,2})?)?/g, '');
+  result = result.replace(/\x03(\d{1,2}(,\d{1,2})?)?|\x04([0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6})?)?/g, '');
 
-  // Remove hex color codes with their arguments
-  // eslint-disable-next-line no-control-regex
-  result = result.replace(/\x04([0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6})?)?/g, '');
-
-  // Remove all other format control characters
   const simpleFormatChars = [
     IRC_FORMAT.BOLD,
     IRC_FORMAT.ITALIC,
@@ -273,7 +251,8 @@ export function stripIrcFormatting(text: string): string {
   return result;
 }
 
-export function getStyleFromFormatState(state: FormatState, baseColor?: string): React.CSSProperties {
+/** With `backgroundLuminance`, a sender's foreground without its own background is kept readable. */
+export function getStyleFromFormatState(state: FormatState, baseColor?: string, backgroundLuminance?: number): React.CSSProperties {
   const style: React.CSSProperties = {};
 
   if (state.bold) { style.fontWeight = 'bold'; }
@@ -291,7 +270,8 @@ export function getStyleFromFormatState(state: FormatState, baseColor?: string):
   let bg = state.background;
   if (state.reverse) { [fg, bg] = [bg, fg]; }
   if (fg && isSafeCssColor(fg)) {
-    style.color = fg;
+    const hasOwnBackground = !!bg && isSafeCssColor(bg);
+    style.color = backgroundLuminance === undefined || hasOwnBackground ? fg : ensureReadableColor(fg, backgroundLuminance);
   } else if (baseColor) {
     style.color = baseColor;
   }
@@ -302,13 +282,14 @@ export function getStyleFromFormatState(state: FormatState, baseColor?: string):
 
 export function renderFormattedSegments(
   segments: FormattedSegment[],
-  baseColor?: string
+  baseColor?: string,
+  backgroundLuminance?: number,
 ): React.ReactNode[] {
   let offset = 0;
   return segments.map((segment) => {
     const key = `${offset}-${segment.text.length}`;
     offset += segment.text.length;
-    const style = getStyleFromFormatState(segment.style, baseColor);
+    const style = getStyleFromFormatState(segment.style, baseColor, backgroundLuminance);
     const hasStyle = Object.keys(style).length > 0;
     return React.createElement('span', { key, style: hasStyle ? style : undefined }, segment.text);
   });

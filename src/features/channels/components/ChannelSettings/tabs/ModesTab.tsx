@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useChannelSettingsStore } from '@features/channels/store/channelSettings';
 import { useChannelsStore } from '@features/channels/store/channels';
 import { useSettingsStore } from '@features/settings/store/settings';
-import { ircSendRawMessage } from '@/network/irc/network';
+import { ircSendCommand } from '@/network/irc/network';
 import { Button } from '@shared/components/ui/button';
 import { Input } from '@shared/components/ui/input';
 import { Label } from '@shared/components/ui/label';
@@ -40,10 +40,9 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
   const [displayName, setDisplayName] = useState('');
   const [paramEdits, setParamEdits] = useState<Record<string, string>>({});
 
-  const isAvatarSupported = supportedOptions?.includes('metadata-avatar') ?? false;
-  const isDisplayNameSupported = supportedOptions?.includes('metadata-display-name') ?? false;
+  const isAvatarSupported = supportedOptions.includes('metadata-avatar');
+  const isDisplayNameSupported = supportedOptions.includes('metadata-display-name');
 
-  // Derive initial values from channelModes
   const initialLimit = useMemo(() => (channelModes.l !== undefined ? String(channelModes.l) : ''), [channelModes.l]);
   const initialKey = useMemo(() => (channelModes.k !== undefined ? String(channelModes.k) : ''), [channelModes.k]);
   const initialRawModes = useMemo(() => {
@@ -51,7 +50,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
     return flags ? `+${flags}` : '';
   }, [channelModes]);
 
-  // Use derived values when local state is empty (not being edited)
   const displayLimit = limit || initialLimit;
   const displayKey = key || initialKey;
   const displayRawModes = rawModes || initialRawModes;
@@ -60,52 +58,52 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
 
   const handleFlagToggle = (flag: string, enabled: boolean) => {
     const mode = enabled ? `+${flag}` : `-${flag}`;
-    ircSendRawMessage(`MODE ${channelName} ${mode}`);
+    ircSendCommand(`MODE ${channelName} ${mode}`, { window: channelName });
   };
 
   const handleSetLimit = () => {
     if (limit.trim()) {
-      ircSendRawMessage(`MODE ${channelName} +l ${limit.trim()}`);
+      ircSendCommand(`MODE ${channelName} +l ${limit.trim()}`, { window: channelName });
     }
   };
 
   const handleClearLimit = () => {
-    ircSendRawMessage(`MODE ${channelName} -l`);
+    ircSendCommand(`MODE ${channelName} -l`, { window: channelName });
     setLimit('');
   };
 
   const handleSetKey = () => {
     if (key.trim()) {
-      ircSendRawMessage(`MODE ${channelName} +k ${key.trim()}`);
+      ircSendCommand(`MODE ${channelName} +k ${key.trim()}`, { window: channelName });
     }
   };
 
   const handleClearKey = () => {
-    ircSendRawMessage(`MODE ${channelName} -k *`);
+    ircSendCommand(`MODE ${channelName} -k *`, { window: channelName });
     setKey('');
   };
 
   const handleSetAvatar = () => {
     const trimmedAvatar = avatar.trim();
     if (trimmedAvatar.length > 0) {
-      ircSendRawMessage(`METADATA ${channelName} SET avatar ${trimmedAvatar}`);
+      ircSendCommand(`METADATA ${channelName} SET avatar ${trimmedAvatar}`, { window: channelName });
     }
   };
 
   const handleClearAvatar = () => {
-    ircSendRawMessage(`METADATA ${channelName} SET avatar`);
+    ircSendCommand(`METADATA ${channelName} SET avatar`, { window: channelName });
     setAvatar('');
   };
 
   const handleSetDisplayName = () => {
     const trimmedDisplayName = displayName.trim();
     if (trimmedDisplayName.length > 0) {
-      ircSendRawMessage(`METADATA ${channelName} SET display-name :${trimmedDisplayName}`);
+      ircSendCommand(`METADATA ${channelName} SET display-name :${trimmedDisplayName}`, { window: channelName });
     }
   };
 
   const handleClearDisplayName = () => {
-    ircSendRawMessage(`METADATA ${channelName} SET display-name`);
+    ircSendCommand(`METADATA ${channelName} SET display-name`, { window: channelName });
     setDisplayName('');
   };
 
@@ -113,7 +111,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
     const trimmed = rawModes.trim();
     if (!trimmed) { return; }
 
-    // Parse the desired flags from the input (e.g. "+nrtBCN" -> Set{n,r,t,B,C,N})
     const desiredFlags = new Set<string>();
     let adding = true;
     for (const ch of trimmed) {
@@ -122,10 +119,8 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
       if (adding) { desiredFlags.add(ch); }
     }
 
-    // Get all current flags from channel modes
     const currentFlags = new Set(Object.keys(channelModes));
 
-    // Compute flags to add and remove
     const toAdd = [...desiredFlags].filter((f) => !currentFlags.has(f)).join('');
     const toRemove = [...currentFlags].filter((f) => !desiredFlags.has(f)).join('');
 
@@ -133,14 +128,12 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
     const removePart = toRemove ? '-' + toRemove : '';
     const modeString = addPart + removePart;
     if (modeString) {
-      ircSendRawMessage(`MODE ${channelName} ${modeString}`);
+      ircSendCommand(`MODE ${channelName} ${modeString}`, { window: channelName });
     }
   };
 
-  // Flags that have dedicated UI controls
   const DEDICATED_FLAGS = useMemo(() => new Set(['l', 'k']), []);
 
-  // Parameterized modes currently set on the channel (excluding dedicated ones)
   const parameterizedModes = useMemo(() =>
     Object.entries(channelModes)
       .filter(([flag, value]) => typeof value === 'string' && !DEDICATED_FLAGS.has(flag))
@@ -151,19 +144,18 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
   const handleSetParamMode = (flag: string) => {
     const value = paramEdits[flag]?.trim();
     if (value) {
-      ircSendRawMessage(`MODE ${channelName} +${flag} ${value}`);
+      ircSendCommand(`MODE ${channelName} +${flag} ${value}`, { window: channelName });
     }
   };
 
   const handleClearParamMode = (flag: string) => {
-    ircSendRawMessage(`MODE ${channelName} -${flag}`);
+    ircSendCommand(`MODE ${channelName} -${flag}`, { window: channelName });
     setParamEdits((prev) =>
       Object.fromEntries(Object.entries(prev).filter(([key]) => key !== flag)),
     );
   };
 
-  // Get available Type D flags from server config
-  const availableFlags = serverChannelModes.D || [];
+  const availableFlags = serverChannelModes.D;
 
   if (isLoading) {
     return (
@@ -176,7 +168,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
 
   return (
     <div className="space-y-6 py-4">
-      {/* Channel Flags Section */}
       <div className="space-y-4">
         <h3 className="text-sm font-medium">{t('channelSettings.modes.flags')}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -196,12 +187,10 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
         </div>
       </div>
 
-      {/* Channel Settings Section */}
       <div className="space-y-4">
         <h3 className="text-sm font-medium">{t('channelSettings.modes.settings')}</h3>
 
-        {/* User Limit */}
-        {availableFlags.includes('l') || serverChannelModes.C?.includes('l') ? (
+        {availableFlags.includes('l') || serverChannelModes.C.includes('l') ? (
           <div className="flex items-center gap-2">
             <Label htmlFor="limit" className="w-24 shrink-0">
               {t('channelSettings.modes.userLimit')}
@@ -227,8 +216,7 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
           </div>
         ) : null}
 
-        {/* Channel Key */}
-        {serverChannelModes.B?.includes('k') ? (
+        {serverChannelModes.B.includes('k') ? (
           <div className="flex items-center gap-2">
             <Label htmlFor="key" className="w-24 shrink-0">
               {t('channelSettings.modes.channelKey')}
@@ -254,7 +242,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
           </div>
         ) : null}
 
-        {/* Parameterized Modes */}
         {parameterizedModes.map(({ flag, value }) => (
           <div key={flag} className="flex items-center gap-2">
             <Label htmlFor={`param-mode-${flag}`} className="w-24 shrink-0">
@@ -280,7 +267,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
           </div>
         ))}
 
-        {/* Channel Avatar (IRCv3 metadata) */}
         {isAvatarSupported ? (
           <div className="flex items-center gap-2">
             <Label htmlFor="avatar" className="w-24 shrink-0">
@@ -307,7 +293,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
           </div>
         ) : null}
 
-        {/* Channel Display Name (IRCv3 metadata) */}
         {isDisplayNameSupported ? (
           <div className="flex items-center gap-2">
             <Label htmlFor="displayName" className="w-24 shrink-0">
@@ -335,7 +320,6 @@ const ModesTab = ({ channelName }: ModesTabProps) => {
         ) : null}
       </div>
 
-      {/* Raw Modes Section */}
       <div className="space-y-4">
         <h3 className="text-sm font-medium">{t('channelSettings.modes.rawModes')}</h3>
         <p className="text-xs text-muted-foreground">{t('channelSettings.modes.rawModesDescription')}</p>

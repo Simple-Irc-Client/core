@@ -1,44 +1,58 @@
 import { useMemo } from 'react';
-import { useContextMenu } from '@/providers/ContextMenuContext';
+import { useContextMenuActions } from '@/providers/ContextMenuContext';
 import { getChannelTypes } from '@features/settings/store/settings';
 import {
   parseIrcFormatting,
   hasIrcFormatting,
   stripIrcFormatting,
   renderFormattedSegments,
+  getStyleFromFormatState,
 } from '@/shared/lib/ircFormatting';
 import type { FormattedSegment } from '@/shared/lib/ircFormatting';
 import { isSafeUrl } from '@shared/lib/utils';
+import { useThemeBackgroundStore } from '@features/themes/themeBackground';
+import { splitEmoji } from '@/shared/lib/emoji';
+import { isSpoiler } from '../spoilers';
+import Spoiler from './Spoiler';
 
 interface MessageTextProps {
   text: string;
-  color?: string;
 }
 
 interface TextPart {
-  type: 'text' | 'channel' | 'url';
+  type: 'text' | 'channel' | 'url' | 'spoiler';
   value: string;
   segments?: FormattedSegment[];
 }
 
-const MessageText = ({ text, color }: MessageTextProps) => {
-  const { handleContextMenuUserClick } = useContextMenu();
+type KeyedTextPart = TextPart & { key: string };
 
-  const parts = useMemo((): TextPart[] => {
+/** Keys each part by its position in the text */
+const withOffsetKeys = (parts: TextPart[]): KeyedTextPart[] => {
+  let offset = 0;
+  return parts.map((part) => {
+    const key = `${offset}-${part.value.length}`;
+    offset += part.value.length;
+    return { ...part, key };
+  });
+};
+
+const MessageText = ({ text }: MessageTextProps) => {
+  const { handleContextMenuUserClick } = useContextMenuActions();
+  const backgroundLuminance = useThemeBackgroundStore((s) => s.luminance);
+
+  const parts = useMemo((): KeyedTextPart[] => {
     const channelTypes = getChannelTypes();
 
-    // Build regex pattern for channel names (e.g., #channel, &channel)
-    // Channel names start with channel type prefix and continue until space or end
     const channelTypesEscaped = channelTypes.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join('');
     const channelPattern = channelTypesEscaped.length > 0 ? new RegExp(String.raw`^[${channelTypesEscaped}][^\s,]+$`) : null;
 
-    // Parse IRC formatting on the full text first to preserve state across words
+    // Parsed on the full text so formatting state carries across words
     const segments = hasIrcFormatting(text) ? parseIrcFormatting(text) : null;
 
     const isUrl = (word: string): boolean => /^https?:\/\/\S+/.test(word) && isSafeUrl(word);
 
     if (!segments) {
-      // No formatting — split by words for channel/URL detection
       const result: TextPart[] = [];
       const words = text.split(/(\s+)/);
       for (const word of words) {
@@ -50,12 +64,22 @@ const MessageText = ({ text, color }: MessageTextProps) => {
           result.push({ type: 'text', value: word });
         }
       }
-      return result;
+      return withOffsetKeys(result);
     }
 
-    // With formatting — split each segment's text by words for channel/URL detection
     const result: TextPart[] = [];
     for (const segment of segments) {
+      if (isSpoiler(segment.style)) {
+        const last = result.at(-1);
+        // Bold or italic inside a spoiler splits it into runs: still one box when the color stays
+        if (last?.type === 'spoiler' && last.segments?.[0]?.style.background === segment.style.background) {
+          last.value += segment.text;
+          last.segments.push(segment);
+        } else {
+          result.push({ type: 'spoiler', value: segment.text, segments: [segment] });
+        }
+        continue;
+      }
       const words = segment.text.split(/(\s+)/);
       for (const word of words) {
         const stripped = stripIrcFormatting(word);
@@ -68,8 +92,27 @@ const MessageText = ({ text, color }: MessageTextProps) => {
         }
       }
     }
-    return result;
+    return withOffsetKeys(result);
   }, [text]);
+
+  const renderWithEmoji = (runText: string, key: string, style?: React.CSSProperties): React.ReactNode => {
+    const runs = splitEmoji(runText);
+    const hasEmoji = runs.some((run) => run.isEmoji);
+    if (!hasEmoji) {
+      return style ? <span key={key} style={style}>{runText}</span> : runText;
+    }
+    return (
+      <span key={key} style={style}>
+        {runs.map((run, i) =>
+          run.isEmoji ? (
+            <span key={i} className="sic-emoji">{run.text}</span>
+          ) : (
+            <span key={i}>{run.text}</span>
+          )
+        )}
+      </span>
+    );
+  };
 
   const handleChannelClick = (event: React.MouseEvent<HTMLElement>, channel: string) => {
     event.preventDefault();
@@ -82,46 +125,49 @@ const MessageText = ({ text, color }: MessageTextProps) => {
   };
 
   return (
-    <span style={{ color }}>
-      {(() => {
-        let offset = 0;
-        return parts.map((part) => {
-          const key = `${offset}-${part.value.length}`;
-          offset += part.value.length;
+    <span>
+      {parts.map((part) => {
+        const { key } = part;
 
-          if (part.type === 'channel') {
-            return (
-              <span
-                key={key}
-                className="cursor-pointer hover:underline"
-                onContextMenu={(e) => handleChannelClick(e, part.value)}
-              >
-                {part.value}
-              </span>
-            );
-          }
+        if (part.type === 'channel') {
+          return (
+            <span
+              key={key}
+              className="cursor-pointer hover:underline"
+              onContextMenu={(e) => handleChannelClick(e, part.value)}
+            >
+              {part.value}
+            </span>
+          );
+        }
 
-          if (part.type === 'url') {
-            const content = part.segments ? renderFormattedSegments(part.segments, color) : part.value;
-            return (
-              <span
-                key={key}
-                className="cursor-pointer hover:underline"
-                onClick={(e) => handleUrlClick(e, part.value)}
-                onContextMenu={(e) => handleUrlClick(e, part.value)}
-              >
-                {content}
-              </span>
-            );
-          }
+        if (part.type === 'spoiler') {
+          return <Spoiler key={key} segments={part.segments ?? []} />;
+        }
 
-          if (part.segments) {
-            return <span key={key}>{renderFormattedSegments(part.segments, color)}</span>;
-          }
+        if (part.type === 'url') {
+          const content = part.segments ? renderFormattedSegments(part.segments, undefined, backgroundLuminance) : part.value;
+          return (
+            <span
+              key={key}
+              className="cursor-pointer hover:underline"
+              onClick={(e) => handleUrlClick(e, part.value)}
+              onContextMenu={(e) => handleUrlClick(e, part.value)}
+            >
+              {content}
+            </span>
+          );
+        }
 
-          return <span key={key}>{part.value}</span>;
-        });
-      })()}
+        const [firstSegment] = part.segments ?? [];
+        if (firstSegment) {
+          const style = getStyleFromFormatState(firstSegment.style, undefined, backgroundLuminance);
+          const hasStyle = Object.keys(style).length > 0;
+          return <span key={key}>{renderWithEmoji(part.value, key, hasStyle ? style : undefined)}</span>;
+        }
+
+        return <span key={key}>{renderWithEmoji(part.value, key)}</span>;
+      })}
     </span>
   );
 };

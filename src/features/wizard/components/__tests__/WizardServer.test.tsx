@@ -442,6 +442,17 @@ describe('WizardServer', () => {
       expect(button).not.toBeDisabled();
     });
 
+    it('should ask for a bouncer account before connecting to a custom server', () => {
+      render(<WizardServer />);
+
+      fireEvent.change(screen.getByPlaceholderText('wizard.server.host'), { target: { value: 'bouncer.example.net' } });
+      fireEvent.click(screen.getByText('wizard.server.button.next'));
+
+      expect(settingsStore.setServer).toHaveBeenCalledWith(expect.objectContaining({ network: 'bouncer.example.net' }));
+      expect(settingsStore.setWizardStep).toHaveBeenCalledWith('bouncer');
+      expect(network.ircConnect).not.toHaveBeenCalled();
+    });
+
     it('should create backend server config by default', () => {
       vi.mocked(settingsStore.getCurrentNick).mockReturnValue('TestNick');
       render(<WizardServer />);
@@ -509,6 +520,22 @@ describe('WizardServer', () => {
         expect.objectContaining({
           connectionType: 'websocket',
           websocketUrl: 'wss://custom.irc.net:8080/',
+        })
+      );
+    });
+
+    it('should bracket an IPv6 custom host in the websocket URL and server address', () => {
+      render(<WizardServer />);
+
+      fireEvent.change(screen.getByPlaceholderText('wizard.server.host'), { target: { value: '2a05:b0c6:5006:b75c::17' } });
+      fireEvent.change(screen.getByPlaceholderText('wizard.server.port'), { target: { value: '48000' } });
+      fireEvent.click(screen.getByText('wizard.server.connectionType.websocket'));
+      fireEvent.click(screen.getByText('wizard.server.button.next'));
+
+      expect(settingsStore.setServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+          websocketUrl: 'wss://[2a05:b0c6:5006:b75c::17]:48000/',
         })
       );
     });

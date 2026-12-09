@@ -5,16 +5,21 @@ import { BUILTIN_THEMES, DEFAULT_THEME_ID, isBuiltinTheme, type BuiltinThemeId }
 import { type CustomTheme } from '@features/themes/themeSelectors';
 import { devtools, persist } from 'zustand/middleware';
 import { ChannelCategory, type ChannelMode, type UserMode } from '@shared/types';
-import { getMessages, getTopic, getTyping, setClearUnreadMessages, setChannelsClearAll } from '@features/channels/store/channels';
+import { forgetChannelsToAutoJoin, getMessages, getTopic, getTyping, setChannelsClearAll } from '@features/channels/store/channels';
 import { useCurrentStore, setCurrentClearAll } from '@features/chat/store/current';
-import { getUsersFromChannelSortedByMode, setUsersClearAll } from '@features/users/store/users';
+import { flushCurrentUsers, setUsersClearAll } from '@features/users/store/users';
 import { defaultChannelTypes } from '@/config/config';
 import { type LanguageSetting } from '@/config/languages';
 import { setChannelListClear } from '@features/channels/store/channelList';
 import { clearMonitorList } from '@features/monitor/store/monitor';
+import { clearAllReplies } from '@features/replies/store/replyTo';
+import { type NotificationSound } from '@features/sounds/sounds';
+import { type MembershipEventsDisplay } from '@features/chat/membershipEvents';
 import { ircDisconnect } from '@/network/irc/network';
+import { readWindow } from '@features/chat/newMessages';
+import { DEFAULT_CASE_MAPPING, namesEqual, type CaseMapping } from '@shared/lib/caseMapping';
 
-export type WizardStep = 'nick' | 'server' | 'loading' | 'password' | 'channels';
+export type WizardStep = 'nick' | 'server' | 'bouncer' | 'loading' | 'networks' | 'password' | 'channels';
 
 export interface WizardProgress {
   value: number;
@@ -30,12 +35,35 @@ export interface FontFormatting {
 
 export type FontSize = 'small' | 'medium' | 'large';
 
+export type TimeFormat = '24h' | '12h';
+
+/** How the user wants times shown */
+export interface TimeSettings {
+  timeFormat: TimeFormat;
+  showSeconds: boolean;
+}
+
+/** How tightly the chat lays out its messages */
+export type Density = 'comfortable' | 'compact';
+
+/** The choices of how long without a sent message sets the user away; 0 never does */
+export const AUTO_AWAY_MINUTES = [0, 5, 15, 30, 60] as const;
+export type AutoAwayMinutes = (typeof AUTO_AWAY_MINUTES)[number];
+
+export const fontSizeClasses: Record<FontSize, string> = {
+  small: 'text-xs',
+  medium: 'text-sm',
+  large: 'text-base',
+};
+
 export interface SettingsStore {
   isConnecting: boolean;
   isConnected: boolean;
   isWizardCompleted: boolean;
   wizardStep: WizardStep;
   nick: string;
+  /** The nick the user chose, while connected under another one because it was taken */
+  wantedNick: string | undefined;
   server: Server | undefined;
   isPasswordRequired: boolean | undefined;
   connectedTime: number; // unix timestamp
@@ -48,6 +76,7 @@ export interface SettingsStore {
   channelModes: ChannelMode;
   listRequestRemainingSeconds: number;
   channelTypes: string[];
+  caseMapping: CaseMapping; // CASEMAPPING from 005, decides channel/nick name identity
   supportedOptions: string[];
   wizardProgress: WizardProgress;
   currentUserFlags: string[]; // Current user's flags (e.g., +r for registered)
@@ -55,8 +84,12 @@ export interface SettingsStore {
   watchLimit: number; // WATCH limit from 005, 0 if not supported
   monitorLimit: number; // MONITOR limit from 005, 0 if not supported
   silenceLimit: number; // SILENCE limit from 005, 0 if not supported
+  clientTagDeny: string[]; // CLIENTTAGDENY from 005 — client tags the server drops; `*` for all, `-tag` exempts one
+  chatHistoryLimit: number; // CHATHISTORY from 005 — most messages one request may ask for; 0 when unlimited or not advertised
   nickLenLimit: number; // NICKLEN from 005, default 50
+  lineLenLimit: number; // LINELEN from 005 — max bytes the server accepts per line; 0 if not advertised, callers fall back to a conservative default
   networkName: string | undefined; // NETWORK from 005, overrides server.network for display
+  lagMs: number | undefined; // Round-trip time of the last PING/PONG keepalive, undefined until measured
   currentUserAvatar: string | undefined; // Current user's avatar URL from metadata
   currentUserDisplayName: string | undefined; // Current user's display name from metadata
   currentUserStatus: string | undefined; // Current user's status text from metadata
@@ -66,16 +99,30 @@ export interface SettingsStore {
   isDarkMode: boolean; // Whether dark mode is enabled
   hideAvatarsInUsersList: boolean; // Whether to hide avatars in the users list
   hideTypingIndicator: boolean; // Whether to hide the typing indicator
+  autoOfferEncryption: boolean; // Whether to offer end-to-end encryption automatically in private messages
+  e2eeEnabled: boolean; // Whether end-to-end encryption is available at all; off suppresses offers and auto-declines incoming ones
   fontSize: FontSize; // Font size for chat, users list, and channels list
   language: LanguageSetting; // Language preference ('auto' = browser detection)
   serverPasswords: Record<string, { encrypted: string; nick: string }>; // Encrypted passwords per server network (persistent)
   isWizardHintDismissed: boolean; // Whether the wizard intro hint has been permanently dismissed
+  highlightWords: string[]; // Words that highlight a message besides the own nick
+  directSound: NotificationSound; // Sound for a private message
+  mentionSound: NotificationSound; // Sound for a mention in a channel
+  soundVolume: number; // Notification sound volume, 0–100
+  membershipEvents: MembershipEventsDisplay; // How join/part/quit/nick lines are shown
+  timeFormat: TimeFormat;
+  showSeconds: boolean; // Message times show seconds in every theme
+  density: Density;
+  showLag: boolean; // The lag next to the network name
+  autoAwayMinutes: AutoAwayMinutes;
+  autoAwayMessage: string; // The away message auto-away sets; empty for the default one
 
   setWizardCompleted: (status: boolean) => void;
   setIsConnecting: (status: boolean) => void;
   setIsConnected: (status: boolean) => void;
   setConnectedTime: (time: number) => void;
   setNick: (newNick: string) => void;
+  setWantedNick: (nick: string | undefined) => void;
   setServer: (newServer: Server) => void;
   setWizardStep: (newWizardStep: WizardStep) => void;
   setIsPasswordRequired: (status: boolean) => void;
@@ -90,6 +137,7 @@ export interface SettingsStore {
   setChannelModes: (modes: ChannelMode) => void;
   setListRequestRemainingSeconds: (seconds: number) => void;
   setChannelTypes: (types: string[]) => void;
+  setCaseMapping: (mapping: CaseMapping) => void;
   setSupportedOption: (option: string) => void;
   setWizardProgress: (value: number, label: string) => void;
   setCurrentUserFlag: (flag: string, add: boolean) => void;
@@ -97,67 +145,107 @@ export interface SettingsStore {
   setWatchLimit: (limit: number) => void;
   setMonitorLimit: (limit: number) => void;
   setSilenceLimit: (limit: number) => void;
+  setChatHistoryLimit: (limit: number) => void;
+  setClientTagDeny: (tags: string[]) => void;
   setNickLenLimit: (limit: number) => void;
+  setLineLenLimit: (limit: number) => void;
   setNetworkName: (name: string | undefined) => void;
+  setLagMs: (lagMs: number | undefined) => void;
   setCurrentUserAvatar: (avatar: string | undefined) => void;
   setCurrentUserDisplayName: (displayName: string | undefined) => void;
   setCurrentUserStatus: (status: string | undefined) => void;
   setCurrentUserHomepage: (homepage: string | undefined) => void;
   setCurrentUserColor: (color: string | undefined) => void;
   setFontFormatting: (formatting: Partial<FontFormatting>) => void;
-  setIsDarkMode: (isDarkMode: boolean) => void;
   toggleDarkMode: () => void;
   setHideAvatarsInUsersList: (hide: boolean) => void;
   setHideTypingIndicator: (hide: boolean) => void;
+  setAutoOfferEncryption: (autoOffer: boolean) => void;
+  setE2eeEnabled: (enabled: boolean) => void;
   setFontSize: (fontSize: FontSize) => void;
   setLanguage: (language: LanguageSetting) => void;
   setEncryptedPassword: (encrypted: string | undefined, nick: string | undefined) => void;
   setWizardHintDismissed: () => void;
+  setHighlightWords: (words: string[]) => void;
+  setDirectSound: (sound: NotificationSound) => void;
+  setMentionSound: (sound: NotificationSound) => void;
+  setSoundVolume: (volume: number) => void;
+  setMembershipEvents: (display: MembershipEventsDisplay) => void;
+  setTimeFormat: (timeFormat: TimeFormat) => void;
+  setShowSeconds: (showSeconds: boolean) => void;
+  setDensity: (density: Density) => void;
+  setShowLag: (showLag: boolean) => void;
+  setAutoAwayMinutes: (minutes: AutoAwayMinutes) => void;
+  setAutoAwayMessage: (message: string) => void;
   resetWizardState: () => void;
 }
+
+/** Per-connection state: the initial values, and what resetWizardState restores on disconnect */
+const sessionDefaults = () => ({
+  isConnecting: false,
+  isConnected: false,
+  isWizardCompleted: false,
+  wizardStep: 'nick',
+  isPasswordRequired: undefined,
+  connectedTime: 0,
+  currentChannelName: 'Status',
+  currentChannelCategory: ChannelCategory.status,
+  userModes: [],
+  channelModes: { A: [], B: [], C: [], D: [] },
+  listRequestRemainingSeconds: -1,
+  channelTypes: [],
+  caseMapping: DEFAULT_CASE_MAPPING,
+  supportedOptions: [],
+  wizardProgress: { value: 0, label: '' },
+  currentUserFlags: [],
+  isAutoAway: false,
+  watchLimit: 0,
+  monitorLimit: 0,
+  silenceLimit: 0,
+  chatHistoryLimit: 0,
+  clientTagDeny: [],
+  nickLenLimit: 50,
+  lineLenLimit: 0,
+  networkName: undefined,
+  lagMs: undefined,
+  currentUserAvatar: undefined,
+  currentUserDisplayName: undefined,
+  currentUserStatus: undefined,
+  currentUserHomepage: undefined,
+  currentUserColor: undefined,
+}) satisfies Partial<SettingsStore>;
 
 export const useSettingsStore = create<SettingsStore>()(
   devtools(
     persist((set) => ({
-    isConnecting: false,
-    isConnected: false,
-    isWizardCompleted: false,
-    wizardStep: 'nick',
+    ...sessionDefaults(),
     nick: '',
+    wantedNick: undefined,
     server: undefined,
-    isPasswordRequired: undefined,
-    connectedTime: 0,
-    currentChannelName: 'Status',
-    currentChannelCategory: ChannelCategory.status,
     theme: DEFAULT_THEME_ID,
     customThemes: {},
     builtinThemeOverrides: {},
-    userModes: [],
-    channelModes: { A: [], B: [], C: [], D: [] },
-    listRequestRemainingSeconds: -1,
-    channelTypes: [],
-    supportedOptions: [],
-    wizardProgress: { value: 0, label: '' },
-    currentUserFlags: [],
-    isAutoAway: false,
-    watchLimit: 0,
-    monitorLimit: 0,
-    silenceLimit: 0,
-    nickLenLimit: 50,
-    networkName: undefined,
-    currentUserAvatar: undefined,
-    currentUserDisplayName: undefined,
-    currentUserStatus: undefined,
-    currentUserHomepage: undefined,
-    currentUserColor: undefined,
     fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
     isDarkMode: false,
     hideAvatarsInUsersList: false,
     hideTypingIndicator: false,
+    autoOfferEncryption: false,
+    e2eeEnabled: true,
     fontSize: 'medium',
     language: 'auto',
     serverPasswords: {},
     isWizardHintDismissed: false,
+    highlightWords: [],
+    directSound: 'chime',
+    mentionSound: 'ping',
+    soundVolume: 60,
+    membershipEvents: 'collapse',
+    timeFormat: '24h',
+    showSeconds: false,
+    density: 'comfortable',
+    showLag: true,
+    autoAwayMinutes: 15,
+    autoAwayMessage: '',
 
     setWizardCompleted: (status: boolean): void => {
       set(() => ({
@@ -173,11 +261,13 @@ export const useSettingsStore = create<SettingsStore>()(
     setConnectedTime: (time: number): void => {
       set(() => ({ connectedTime: time }));
     },
+    setWantedNick: (nick: string | undefined): void => {
+      set(() => ({ wantedNick: nick }));
+    },
     setNick: (newNick: string): void => {
       set((state) => ({
         nick: newNick,
-        // Clear metadata from the previous nick — new metadata will arrive
-        // via METADATA messages for the new nick
+        // Metadata for the new nick arrives via METADATA
         ...(newNick !== state.nick
           ? {
               currentUserAvatar: undefined,
@@ -227,8 +317,7 @@ export const useSettingsStore = create<SettingsStore>()(
     },
     setBuiltinThemeCss: (id: BuiltinThemeId, css: string): void => {
       set((state) => {
-        // Storing the shipped default would freeze the theme at this version;
-        // dropping the override instead lets future default improvements through
+        // Storing the shipped default would freeze the theme at this version
         if (css === BUILTIN_THEMES[id].css) {
           return { builtinThemeOverrides: Object.fromEntries(Object.entries(state.builtinThemeOverrides).filter(([key]) => key !== id)) };
         }
@@ -251,6 +340,9 @@ export const useSettingsStore = create<SettingsStore>()(
     },
     setChannelTypes: (types: string[]): void => {
       set(() => ({ channelTypes: types }));
+    },
+    setCaseMapping: (mapping: CaseMapping): void => {
+      set(() => ({ caseMapping: mapping }));
     },
     setSupportedOption: (option: string): void => {
       set((state) => ({ supportedOptions: [...state.supportedOptions, option] }));
@@ -277,11 +369,23 @@ export const useSettingsStore = create<SettingsStore>()(
     setSilenceLimit: (limit: number): void => {
       set(() => ({ silenceLimit: limit }));
     },
+    setChatHistoryLimit: (limit: number): void => {
+      set(() => ({ chatHistoryLimit: limit }));
+    },
+    setClientTagDeny: (tags: string[]): void => {
+      set(() => ({ clientTagDeny: tags }));
+    },
     setNickLenLimit: (limit: number): void => {
       set(() => ({ nickLenLimit: limit }));
     },
+    setLineLenLimit: (limit: number): void => {
+      set(() => ({ lineLenLimit: limit }));
+    },
     setNetworkName: (name: string | undefined): void => {
       set(() => ({ networkName: name }));
+    },
+    setLagMs: (lagMs: number | undefined): void => {
+      set(() => ({ lagMs }));
     },
     setCurrentUserAvatar: (avatar: string | undefined): void => {
       set(() => ({ currentUserAvatar: avatar }));
@@ -303,9 +407,6 @@ export const useSettingsStore = create<SettingsStore>()(
         fontFormatting: { ...state.fontFormatting, ...formatting },
       }));
     },
-    setIsDarkMode: (isDarkMode: boolean): void => {
-      set(() => ({ isDarkMode }));
-    },
     toggleDarkMode: (): void => {
       set((state) => ({ isDarkMode: !state.isDarkMode }));
     },
@@ -314,6 +415,12 @@ export const useSettingsStore = create<SettingsStore>()(
     },
     setHideTypingIndicator: (hide: boolean): void => {
       set(() => ({ hideTypingIndicator: hide }));
+    },
+    setAutoOfferEncryption: (autoOffer: boolean): void => {
+      set(() => ({ autoOfferEncryption: autoOffer }));
+    },
+    setE2eeEnabled: (enabled: boolean): void => {
+      set(() => ({ e2eeEnabled: enabled }));
     },
     setFontSize: (fontSize: FontSize): void => {
       set(() => ({ fontSize }));
@@ -334,35 +441,41 @@ export const useSettingsStore = create<SettingsStore>()(
     setWizardHintDismissed: (): void => {
       set(() => ({ isWizardHintDismissed: true }));
     },
+    setHighlightWords: (words: string[]): void => {
+      set(() => ({ highlightWords: words }));
+    },
+    setDirectSound: (sound: NotificationSound): void => {
+      set(() => ({ directSound: sound }));
+    },
+    setMentionSound: (sound: NotificationSound): void => {
+      set(() => ({ mentionSound: sound }));
+    },
+    setSoundVolume: (volume: number): void => {
+      set(() => ({ soundVolume: volume }));
+    },
+    setMembershipEvents: (display: MembershipEventsDisplay): void => {
+      set(() => ({ membershipEvents: display }));
+    },
+    setTimeFormat: (timeFormat: TimeFormat): void => {
+      set(() => ({ timeFormat }));
+    },
+    setShowSeconds: (showSeconds: boolean): void => {
+      set(() => ({ showSeconds }));
+    },
+    setDensity: (density: Density): void => {
+      set(() => ({ density }));
+    },
+    setShowLag: (showLag: boolean): void => {
+      set(() => ({ showLag }));
+    },
+    setAutoAwayMinutes: (minutes: AutoAwayMinutes): void => {
+      set(() => ({ autoAwayMinutes: minutes }));
+    },
+    setAutoAwayMessage: (message: string): void => {
+      set(() => ({ autoAwayMessage: message }));
+    },
     resetWizardState: (): void => {
-      set(() => ({
-        isConnecting: false,
-        isConnected: false,
-        isWizardCompleted: false,
-        wizardStep: 'nick',
-        isPasswordRequired: undefined,
-        connectedTime: 0,
-        currentChannelName: 'Status',
-        currentChannelCategory: ChannelCategory.status,
-        userModes: [],
-        channelModes: { A: [], B: [], C: [], D: [] },
-        listRequestRemainingSeconds: -1,
-        channelTypes: [],
-        supportedOptions: [],
-        wizardProgress: { value: 0, label: '' },
-        currentUserFlags: [],
-        isAutoAway: false,
-        watchLimit: 0,
-        monitorLimit: 0,
-        silenceLimit: 0,
-        nickLenLimit: 50,
-    networkName: undefined,
-        currentUserAvatar: undefined,
-        currentUserDisplayName: undefined,
-        currentUserStatus: undefined,
-        currentUserHomepage: undefined,
-        currentUserColor: undefined,
-      }));
+      set(sessionDefaults());
     },
   }),
   {
@@ -372,15 +485,6 @@ export const useSettingsStore = create<SettingsStore>()(
       const state = persisted as Record<string, unknown>;
       if (version < 2) {
         delete state.savedChannels;
-      }
-      if (version < 4) {
-        // v4 widens `theme` from 'modern' | 'classic' to arbitrary theme ids;
-        // the old values are already valid builtin ids
-        if (typeof state.theme !== 'string' || !isBuiltinTheme(state.theme)) {
-          state.theme = DEFAULT_THEME_ID;
-        }
-        state.customThemes = {};
-        state.builtinThemeOverrides = {};
       }
       if (version < 3) {
         // Migrate flat encryptedPassword/passwordNick to per-server serverPasswords
@@ -395,6 +499,13 @@ export const useSettingsStore = create<SettingsStore>()(
         delete state.encryptedPassword;
         delete state.passwordNick;
       }
+      if (version < 4) {
+        if (typeof state.theme !== 'string' || !isBuiltinTheme(state.theme)) {
+          state.theme = DEFAULT_THEME_ID;
+        }
+        state.customThemes = {};
+        state.builtinThemeOverrides = {};
+      }
       return persisted as SettingsStore;
     },
     partialize: (state) => ({
@@ -405,10 +516,24 @@ export const useSettingsStore = create<SettingsStore>()(
       fontSize: state.fontSize,
       hideAvatarsInUsersList: state.hideAvatarsInUsersList,
       hideTypingIndicator: state.hideTypingIndicator,
+      autoOfferEncryption: state.autoOfferEncryption,
+      e2eeEnabled: state.e2eeEnabled,
       fontFormatting: state.fontFormatting,
       nick: state.nick,
+      wantedNick: state.wantedNick,
       server: state.server,
       language: state.language,
+      highlightWords: state.highlightWords,
+      directSound: state.directSound,
+      mentionSound: state.mentionSound,
+      soundVolume: state.soundVolume,
+      membershipEvents: state.membershipEvents,
+      timeFormat: state.timeFormat,
+      showSeconds: state.showSeconds,
+      density: state.density,
+      showLag: state.showLag,
+      autoAwayMinutes: state.autoAwayMinutes,
+      autoAwayMessage: state.autoAwayMessage,
       isWizardCompleted: state.isWizardCompleted,
       serverPasswords: state.serverPasswords,
       currentChannelName: state.currentChannelName,
@@ -418,18 +543,15 @@ export const useSettingsStore = create<SettingsStore>()(
   ),
 );
 
-export const syncCurrentUsers = (): void => {
-  useCurrentStore.getState().setUpdateUsers(getUsersFromChannelSortedByMode(getCurrentChannelName()));
-};
-
 export const setCurrentChannelName = (channelName: string, category: ChannelCategory): void => {
   useSettingsStore.getState().setCurrentChannelName(channelName, category);
 
-  setClearUnreadMessages(channelName);
+  readWindow(channelName);
 
   useCurrentStore.getState().setUpdateTopic(getTopic(channelName));
   useCurrentStore.getState().setUpdateMessages(getMessages(channelName));
-  useCurrentStore.getState().setUpdateUsers(getUsersFromChannelSortedByMode(channelName));
+  // Paint the new channel immediately rather than after a queued roster sync
+  flushCurrentUsers();
   useCurrentStore.getState().setUpdateTyping(getTyping(channelName));
 };
 
@@ -451,6 +573,14 @@ export const setConnectedTime = (time: number): void => {
 
 export const setNick = (newNick: string): void => {
   useSettingsStore.getState().setNick(newNick);
+};
+
+export const getWantedNick = (): string | undefined => {
+  return useSettingsStore.getState().wantedNick;
+};
+
+export const setWantedNick = (nick: string | undefined): void => {
+  useSettingsStore.getState().setWantedNick(nick);
 };
 
 export const setServer = (newServer: Server): void => {
@@ -509,6 +639,20 @@ export const getChannelTypes = (): string[] => {
   const channelTypes = useSettingsStore.getState().channelTypes;
   return channelTypes.length > 0 ? channelTypes : defaultChannelTypes;
 };
+
+export const setCaseMapping = (mapping: CaseMapping): void => {
+  useSettingsStore.getState().setCaseMapping(mapping);
+};
+
+export const getCaseMapping = (): CaseMapping => {
+  return useSettingsStore.getState().caseMapping;
+};
+
+/** Always use this instead of `===` when comparing IRC names. */
+export const isSameName = (a: string, b: string): boolean => {
+  return namesEqual(a, b, getCaseMapping());
+};
+
 
 export const getUserModes = (): UserMode[] => {
   return useSettingsStore.getState().userModes;
@@ -578,6 +722,22 @@ export const getSilenceLimit = (): number => {
   return useSettingsStore.getState().silenceLimit;
 };
 
+export const setChatHistoryLimit = (limit: number): void => {
+  useSettingsStore.getState().setChatHistoryLimit(limit);
+};
+
+export const getChatHistoryLimit = (): number => {
+  return useSettingsStore.getState().chatHistoryLimit;
+};
+
+export const setClientTagDeny = (tags: string[]): void => {
+  useSettingsStore.getState().setClientTagDeny(tags);
+};
+
+export const getClientTagDeny = (): string[] => {
+  return useSettingsStore.getState().clientTagDeny;
+};
+
 export const setNickLenLimit = (limit: number): void => {
   useSettingsStore.getState().setNickLenLimit(limit);
 };
@@ -586,8 +746,26 @@ export const setNetworkName = (name: string | undefined): void => {
   useSettingsStore.getState().setNetworkName(name);
 };
 
+/** The network's own name (NETWORK from 005), else the name of the server entry it was reached through */
+export const getNetworkName = (): string | undefined => {
+  return useSettingsStore.getState().networkName ?? getServer()?.network;
+};
+
+export const setLagMs = (lagMs: number | undefined): void => {
+  useSettingsStore.getState().setLagMs(lagMs);
+};
+
 export const getNickLenLimit = (): number => {
   return useSettingsStore.getState().nickLenLimit;
+};
+
+export const setLineLenLimit = (limit: number): void => {
+  useSettingsStore.getState().setLineLenLimit(limit);
+};
+
+/** ISUPPORT `LINELEN`, or `0` if the server never sent one. */
+export const getLineLenLimit = (): number => {
+  return useSettingsStore.getState().lineLenLimit;
 };
 
 export const setCurrentUserAvatar = (avatar: string | undefined): void => {
@@ -598,40 +776,20 @@ export const setCurrentUserDisplayName = (displayName: string | undefined): void
   useSettingsStore.getState().setCurrentUserDisplayName(displayName);
 };
 
-export const getCurrentUserDisplayName = (): string | undefined => {
-  return useSettingsStore.getState().currentUserDisplayName;
-};
-
 export const setCurrentUserStatus = (status: string | undefined): void => {
   useSettingsStore.getState().setCurrentUserStatus(status);
-};
-
-export const getCurrentUserStatus = (): string | undefined => {
-  return useSettingsStore.getState().currentUserStatus;
 };
 
 export const setCurrentUserHomepage = (homepage: string | undefined): void => {
   useSettingsStore.getState().setCurrentUserHomepage(homepage);
 };
 
-export const getCurrentUserHomepage = (): string | undefined => {
-  return useSettingsStore.getState().currentUserHomepage;
-};
-
 export const setCurrentUserColor = (color: string | undefined): void => {
   useSettingsStore.getState().setCurrentUserColor(color);
 };
 
-export const getCurrentUserColor = (): string | undefined => {
-  return useSettingsStore.getState().currentUserColor;
-};
-
 export const setFontFormatting = (formatting: Partial<FontFormatting>): void => {
   useSettingsStore.getState().setFontFormatting(formatting);
-};
-
-export const getFontFormatting = (): FontFormatting => {
-  return useSettingsStore.getState().fontFormatting;
 };
 
 export const resetWizardState = (): void => {
@@ -656,91 +814,108 @@ export const getPasswordNick = (): string | undefined => {
   return state.serverPasswords[network]?.nick;
 };
 
-export const setIsDarkMode = (isDarkMode: boolean): void => {
-  useSettingsStore.getState().setIsDarkMode(isDarkMode);
-};
-
 export const toggleDarkMode = (): void => {
   useSettingsStore.getState().toggleDarkMode();
-};
-
-export const getIsDarkMode = (): boolean => {
-  return useSettingsStore.getState().isDarkMode;
 };
 
 export const setHideAvatarsInUsersList = (hide: boolean): void => {
   useSettingsStore.getState().setHideAvatarsInUsersList(hide);
 };
 
-export const getHideAvatarsInUsersList = (): boolean => {
-  return useSettingsStore.getState().hideAvatarsInUsersList;
-};
-
 export const setHideTypingIndicator = (hide: boolean): void => {
   useSettingsStore.getState().setHideTypingIndicator(hide);
 };
 
-export const getHideTypingIndicator = (): boolean => {
-  return useSettingsStore.getState().hideTypingIndicator;
+export const setAutoOfferEncryption = (autoOffer: boolean): void => {
+  useSettingsStore.getState().setAutoOfferEncryption(autoOffer);
+};
+
+export const getAutoOfferEncryption = (): boolean => {
+  return useSettingsStore.getState().autoOfferEncryption;
+};
+
+export const setE2eeEnabled = (enabled: boolean): void => {
+  useSettingsStore.getState().setE2eeEnabled(enabled);
+};
+
+export const getE2eeEnabled = (): boolean => {
+  return useSettingsStore.getState().e2eeEnabled;
 };
 
 export const setFontSize = (fontSize: FontSize): void => {
   useSettingsStore.getState().setFontSize(fontSize);
 };
 
-export const getFontSize = (): FontSize => {
-  return useSettingsStore.getState().fontSize;
-};
-
 export const setLanguage = (language: LanguageSetting): void => {
   useSettingsStore.getState().setLanguage(language);
-};
-
-export const getLanguage = (): LanguageSetting => {
-  return useSettingsStore.getState().language;
 };
 
 export const setWizardHintDismissed = (): void => {
   useSettingsStore.getState().setWizardHintDismissed();
 };
 
-export const disconnectOnly = (): void => {
-  // Disconnect from the network and clear all stores, but stay in the main view
-  ircDisconnect();
-  setChannelsClearAll();
-  setUsersClearAll();
-  setCurrentClearAll();
-  setChannelListClear();
-  clearMonitorList();
+export const getHighlightWords = (): string[] => {
+  return useSettingsStore.getState().highlightWords;
 };
 
-export const resetAndGoToStart = (): void => {
-  // Disconnect from the network
-  ircDisconnect();
+export const getDirectSound = (): NotificationSound => {
+  return useSettingsStore.getState().directSound;
+};
 
-  // Clear all stores
+export const getMentionSound = (): NotificationSound => {
+  return useSettingsStore.getState().mentionSound;
+};
+
+export const getSoundVolume = (): number => {
+  return useSettingsStore.getState().soundVolume;
+};
+
+export const getTimeSettings = (): TimeSettings => {
+  const { timeFormat, showSeconds } = useSettingsStore.getState();
+  return { timeFormat, showSeconds };
+};
+
+/** What the app knows about the network it is connected to: windows, users, the channel list and MONITOR */
+export const clearNetworkState = (): void => {
   setChannelsClearAll();
   setUsersClearAll();
   setCurrentClearAll();
   setChannelListClear();
   clearMonitorList();
+  clearAllReplies();
+};
 
-  // Reset settings store to initial state (this also sets wizardStep to 'nick')
+/** Before connecting to another network on a bouncer: nothing learned on the previous one holds there; the wizard stays where it is */
+export const clearForAnotherNetwork = (): void => {
+  clearNetworkState();
+  forgetChannelsToAutoJoin();
+  useSettingsStore.setState((state) => ({
+    ...sessionDefaults(),
+    isWizardCompleted: state.isWizardCompleted,
+    wizardStep: state.wizardStep,
+    wizardProgress: state.wizardProgress,
+  }));
+};
+
+export const resetAndGoToStart = (clearNick = false): void => {
+  ircDisconnect();
+
+  clearNetworkState();
+
   resetWizardState();
+
+  // `nick` may hold a server-forced rename (NickServ enforcement) that mustn't carry into the next attempt
+  if (clearNick) {
+    useSettingsStore.setState({ nick: '' });
+  }
 };
 
 export const changeServer = (): void => {
-  // Disconnect from the network
   ircDisconnect();
 
-  // Clear all stores
-  setChannelsClearAll();
-  setUsersClearAll();
-  setCurrentClearAll();
-  setChannelListClear();
-  clearMonitorList();
+  clearNetworkState();
 
-  // Reset wizard state and clear connection-specific data (passwords preserved per server)
+  // Passwords are preserved per server
   resetWizardState();
   useSettingsStore.setState({
     nick: '',

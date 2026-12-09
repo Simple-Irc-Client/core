@@ -7,16 +7,7 @@ export interface DrawersContextProps {
   toggleUsersDrawer: () => void;
 }
 
-export const DrawersContext = createContext<DrawersContextProps>({
-  isChannelsDrawerOpen: false,
-  isUsersDrawerOpen: false,
-  toggleChannelsDrawer: function (): void {
-    throw new Error('Function not implemented.');
-  },
-  toggleUsersDrawer: function (): void {
-    throw new Error('Function not implemented.');
-  },
-});
+export const DrawersContext = createContext<DrawersContextProps | null>(null);
 
 export const useDrawers = (): DrawersContextProps => {
   const context = useContext(DrawersContext);
@@ -28,12 +19,11 @@ export const useDrawers = (): DrawersContextProps => {
   return context;
 };
 
-// Backwards-compatible hooks
 export const useChannelsDrawer = () => {
   const { isChannelsDrawerOpen, toggleChannelsDrawer } = useDrawers();
   return {
     isChannelsDrawerOpen,
-    setChannelsDrawerStatus: toggleChannelsDrawer,
+    toggleChannelsDrawer,
   };
 };
 
@@ -41,6 +31,6 @@ export const useUsersDrawer = () => {
   const { isUsersDrawerOpen, toggleUsersDrawer } = useDrawers();
   return {
     isUsersDrawerOpen,
-    setUsersDrawerStatus: toggleUsersDrawer,
+    toggleUsersDrawer,
   };
 };

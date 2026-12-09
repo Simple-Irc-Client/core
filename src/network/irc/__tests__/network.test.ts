@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Server } from '../servers';
+import { MessageColor } from '@/config/theme';
+import { namesEqual } from '@shared/lib/caseMapping';
 
 // Mock config before importing network module
 vi.mock('@/config/config', () => ({
@@ -18,26 +20,25 @@ vi.mock('@/config/config', () => ({
 const mockSetSaslCredentials = vi.fn();
 const mockGetSaslAccount = vi.fn();
 const mockGetSaslPassword = vi.fn();
-const mockResetSaslState = vi.fn();
-const mockClearSaslCredentials = vi.fn();
-const mockSaveSaslCredentialsForReconnect = vi.fn().mockResolvedValue(undefined);
+const mockForgetSessionCredentials = vi.fn();
 const mockRestoreSaslCredentials = vi.fn().mockResolvedValue(true);
-const mockClearSavedCredentials = vi.fn();
+const mockGetSaslState = vi.fn();
+const mockIsIdentifySent = vi.fn();
+const mockMarkIdentifySent = vi.fn();
 
 vi.mock('../sasl', () => ({
   setSaslCredentials: (...args: unknown[]) => mockSetSaslCredentials(...args),
   getSaslAccount: () => mockGetSaslAccount(),
   getSaslPassword: () => mockGetSaslPassword(),
-  resetSaslState: () => mockResetSaslState(),
-  clearSaslCredentials: () => mockClearSaslCredentials(),
-  saveSaslCredentialsForReconnect: () => mockSaveSaslCredentialsForReconnect(),
+  forgetSessionCredentials: () => mockForgetSessionCredentials(),
   restoreSaslCredentials: () => mockRestoreSaslCredentials(),
-  clearSavedCredentials: () => mockClearSavedCredentials(),
+  getSaslState: () => mockGetSaslState(),
+  isIdentifySent: () => mockIsIdentifySent(),
+  markIdentifySent: () => mockMarkIdentifySent(),
 }));
 
 // Mock capabilities module
 vi.mock('../capabilities', () => ({
-  resetCapabilityState: vi.fn(),
   isCapabilityEnabled: vi.fn().mockReturnValue(false),
 }));
 
@@ -79,14 +80,22 @@ const mockSetIsConnected = vi.fn();
 const mockSetIsConnecting = vi.fn();
 const mockGetEncryptedPassword = vi.fn();
 const mockGetPasswordNick = vi.fn();
+const mockGetLineLenLimit = vi.fn();
+const mockGetIsWizardCompleted = vi.fn();
+const mockGetNetworkName = vi.fn();
 vi.mock('@features/settings/store/settings', () => ({
   getServer: () => mockGetServer(),
+  getNetworkName: () => mockGetNetworkName(),
   getCurrentNick: () => mockGetCurrentNick(),
+  getIsWizardCompleted: () => mockGetIsWizardCompleted(),
   setNick: (val: string) => mockSetNick(val),
   setIsConnected: (val: boolean) => mockSetIsConnecting(val),
   setIsConnecting: (val: boolean) => mockSetIsConnecting(val),
   getEncryptedPassword: () => mockGetEncryptedPassword(),
   getPasswordNick: () => mockGetPasswordNick(),
+  getLineLenLimit: () => mockGetLineLenLimit(),
+  getCurrentChannelName: () => '#current',
+  isSameName: (a: string, b: string) => namesEqual(a, b),
 }));
 
 // Mock channels store
@@ -114,8 +123,18 @@ const flushPromises = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 
+const RECONNECT_DELAY_MS = 2000;
+const WATCHDOG_TIMEOUT_MS = 120 * 1000;
+
+const givenSavedServer = (): void => {
+  mockGetServer.mockReturnValue({ default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test.net:6667'] });
+  mockGetCurrentNick.mockReturnValue('testNick');
+};
+
 describe('network', () => {
   let network: typeof import('../network');
+  /** Told whenever the IRC session ends */
+  const sessionEnded = vi.fn();
 
   beforeEach(async () => {
     vi.resetModules();
@@ -129,6 +148,7 @@ describe('network', () => {
     mockSetDirectEventCallback.mockClear();
     mockSetDirectEncryption.mockClear();
     mockGetServer.mockClear();
+    mockGetNetworkName.mockReset();
     mockGetCurrentNick.mockClear();
     mockSetIsConnected.mockClear();
     mockSetIsConnecting.mockClear();
@@ -136,21 +156,27 @@ describe('network', () => {
     mockSetSaslCredentials.mockClear();
     mockGetSaslAccount.mockClear();
     mockGetSaslPassword.mockClear();
-    mockResetSaslState.mockClear();
-    mockClearSaslCredentials.mockClear();
-    mockSaveSaslCredentialsForReconnect.mockClear();
+    mockForgetSessionCredentials.mockClear();
     mockRestoreSaslCredentials.mockClear().mockResolvedValue(true);
-    mockClearSavedCredentials.mockClear();
+    mockGetSaslState.mockClear().mockReturnValue('none');
+    mockIsIdentifySent.mockClear().mockReturnValue(false);
+    mockMarkIdentifySent.mockClear();
     // Persistent password mocks
     mockGetEncryptedPassword.mockClear().mockReturnValue(undefined);
     mockGetPasswordNick.mockClear().mockReturnValue(undefined);
+    // 0 = server never sent ISUPPORT LINELEN; ircSendRawMessage falls back to the default.
+    mockGetLineLenLimit.mockClear().mockReturnValue(0);
+    mockGetIsWizardCompleted.mockClear().mockReturnValue(true);
     mockDecryptPersistent.mockClear().mockImplementation((str: string) => Promise.resolve(str.replace('encrypted:', '')));
     network = await import('../network');
+    sessionEnded.mockClear();
+    (await import('../session')).onIrcSessionEnded(sessionEnded);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('on/off event handlers', () => {
@@ -179,6 +205,87 @@ describe('network', () => {
     });
   });
 
+  describe('a connection that closed on its own', () => {
+    it('should stop the watchdog and the keepalive', async () => {
+      givenSavedServer();
+      network.resetInactivityTimeout();
+      network.startKeepalive();
+      mockSendDirectRaw.mockClear();
+
+      network.stopConnectionTimers();
+      await vi.advanceTimersByTimeAsync(WATCHDOG_TIMEOUT_MS + RECONNECT_DELAY_MS);
+
+      expect(mockSendDirectRaw).not.toHaveBeenCalled();
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('should not reconnect when the server closed the link (QUIT, kill, ban)', async () => {
+      givenSavedServer();
+
+      network.expectServerClose();
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      expect(network.getIsReconnecting()).toBe(false);
+    });
+
+    it('should reconnect when the connection was lost without a word from the server', async () => {
+      givenSavedServer();
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
+      expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(expect.objectContaining({ message: 'kernel.inactivityTimeoutReconnecting' }));
+    });
+
+    it('should not start the scheduled attempt over a Connect the user clicked meanwhile', async () => {
+      givenSavedServer();
+      network.reconnectUnlessServerClosed();
+
+      await network.ircReconnect();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
+    });
+
+    it('should wait for the browser to be online again instead of spending its retries', async () => {
+      givenSavedServer();
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      expect(network.getIsReconnecting()).toBe(false);
+    });
+
+    it('should not reconnect behind the wizard', async () => {
+      givenSavedServer();
+      mockGetIsWizardCompleted.mockReturnValue(false);
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('should reconnect after a later loss once a new connection was opened', async () => {
+      givenSavedServer();
+      network.expectServerClose();
+      network.reconnectUnlessServerClosed();
+
+      network.ircConnect({ default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test.net:6667'] }, 'testNick');
+      await flushPromises();
+      mockInitDirectWebSocket.mockClear();
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('isConnected', () => {
     it('should delegate to isDirectConnected', () => {
       mockIsDirectConnected.mockReturnValue(true);
@@ -204,6 +311,12 @@ describe('network', () => {
     it('should call disconnectDirect', () => {
       network.ircDisconnect();
       expect(mockDisconnectDirect).toHaveBeenCalled();
+    });
+
+    it('ends the IRC session, though no close event reaches the kernel', () => {
+      network.ircDisconnect();
+
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -298,6 +411,15 @@ describe('network', () => {
       network.ircSendPassword('myPassword');
 
       expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ :IDENTIFY myPassword');
+      expect(mockMarkIdentifySent).toHaveBeenCalled();
+    });
+
+    it('should send IDENTIFY to NickServ at its services server on DALnet', () => {
+      mockGetNetworkName.mockReturnValue('DALnet');
+
+      network.ircSendPassword('myPassword');
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :IDENTIFY myPassword');
     });
 
     it('should store credentials for reconnect using current nick', () => {
@@ -322,6 +444,14 @@ describe('network', () => {
       network.ircAuthenticate('myAccount', 'myPassword');
 
       expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ :IDENTIFY myAccount myPassword');
+    });
+
+    it('should send IDENTIFY with account to NickServ at its services server on DALnet', () => {
+      mockGetNetworkName.mockReturnValue('DALnet');
+
+      network.ircAuthenticate('myAccount', 'myPassword');
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ@services.dal.net :IDENTIFY myAccount myPassword');
     });
 
     it('should store credentials for reconnect', () => {
@@ -395,6 +525,26 @@ describe('network', () => {
     });
   });
 
+  describe('ircRequestChatHistory', () => {
+    it('should ask for the latest messages, or only those after a timestamp', () => {
+      network.ircRequestChatHistory('#chan', 'LATEST', undefined, 50);
+      network.ircRequestChatHistory('#chan', 'LATEST', { timestamp: '2026-10-22T10:00:00.000Z' }, 20);
+
+      expect(mockSendDirectRaw).toHaveBeenNthCalledWith(1, 'CHATHISTORY LATEST #chan * 50');
+      expect(mockSendDirectRaw).toHaveBeenNthCalledWith(2, 'CHATHISTORY LATEST #chan timestamp=2026-10-22T10:00:00.000Z 20');
+    });
+
+    it('should page back from a message id or a timestamp, never from nothing', () => {
+      network.ircRequestChatHistory('#chan', 'BEFORE', undefined, 50);
+      network.ircRequestChatHistory('#chan', 'BEFORE', { msgid: 'abc' }, 50);
+      network.ircRequestChatHistory('#chan', 'BEFORE', { timestamp: '2026-10-22T10:00:00.000Z' }, 50);
+
+      expect(mockSendDirectRaw).toHaveBeenCalledTimes(2);
+      expect(mockSendDirectRaw).toHaveBeenNthCalledWith(1, 'CHATHISTORY BEFORE #chan msgid=abc 50');
+      expect(mockSendDirectRaw).toHaveBeenNthCalledWith(2, 'CHATHISTORY BEFORE #chan timestamp=2026-10-22T10:00:00.000Z 50');
+    });
+  });
+
   describe('ircSendRawMessage', () => {
     it('should send raw message via sendDirectRaw', () => {
       network.ircSendRawMessage('PRIVMSG #test :Hello world');
@@ -431,6 +581,130 @@ describe('network', () => {
 
       expect(mockSendDirectRaw).toHaveBeenCalledWith(shortMessage);
     });
+
+    it('should truncate at the server-advertised ISUPPORT LINELEN instead of 510, when the server sent one', () => {
+      // A server allowing longer lines is exactly what e2ee's chunkCharsFor
+      // (protocol.ts) sizes its chunks against — if this function kept the
+      // hardcoded 510 cap regardless, a chunk sized for the larger limit
+      // would get cut here and fail to decrypt on the other end.
+      mockGetLineLenLimit.mockReturnValue(1024);
+      const longMessage = 'A'.repeat(1100);
+
+      network.ircSendRawMessage(longMessage);
+
+      const sentMessage = mockSendDirectRaw.mock.calls[0]?.[0] as string;
+      expect(sentMessage.length).toBe(1024);
+    });
+
+    it('should not truncate a message that fits the server-advertised LINELEN even though it exceeds 510', () => {
+      mockGetLineLenLimit.mockReturnValue(1024);
+      const message = 'A'.repeat(700);
+
+      network.ircSendRawMessage(message);
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith(message);
+    });
+
+    it('should not count message tags toward the line length limit', () => {
+      const tagged = '@label=L1;+typing=active PRIVMSG #test :' + 'A'.repeat(495);
+
+      network.ircSendRawMessage(tagged);
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith(tagged);
+    });
+
+    it('should keep the tags when truncating a tagged message', () => {
+      const tags = '@label=L1 ';
+      const longMessage = tags + 'PRIVMSG #test :' + 'A'.repeat(600);
+
+      network.ircSendRawMessage(longMessage);
+
+      const sentMessage = mockSendDirectRaw.mock.calls[0]?.[0] as string;
+      expect(sentMessage).toBe(longMessage.slice(0, tags.length + 510));
+    });
+  });
+
+  describe('ircSendCommand', () => {
+    const enableCapabilities = async (...enabled: string[]): Promise<void> => {
+      const capabilities = await import('../capabilities');
+      vi.mocked(capabilities.isCapabilityEnabled).mockImplementation((cap) => enabled.includes(cap));
+    };
+
+    it('should label the command when labeled-response and batch are enabled', async () => {
+      await enableCapabilities('labeled-response', 'batch');
+      const { takeLabel } = await import('../labels');
+
+      const labeled = network.ircSendCommand('WHOIS bob', { window: '#chan' });
+
+      expect(labeled).toBe(true);
+      const sent = mockSendDirectRaw.mock.calls[0]?.[0] as string;
+      const label = /^@label=(\S+) WHOIS bob$/.exec(sent)?.[1];
+      expect(label).toBeDefined();
+      expect(takeLabel(label ?? '')).toEqual({ window: '#chan' });
+    });
+
+    it('should merge the label into existing tags', async () => {
+      await enableCapabilities('labeled-response', 'batch');
+
+      network.ircSendCommand('@+typing=done TAGMSG #chan', { window: '#chan' });
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith(expect.stringMatching(/^@label=\S+;\+typing=done TAGMSG #chan$/));
+    });
+
+    it('should send the command unlabeled without labeled-response', async () => {
+      await enableCapabilities('batch');
+
+      const labeled = network.ircSendCommand('WHOIS bob', { window: '#chan' });
+
+      expect(labeled).toBe(false);
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('WHOIS bob');
+    });
+
+    it('should send the command unlabeled without batch, which labeled-response depends on', async () => {
+      await enableCapabilities('labeled-response');
+
+      expect(network.ircSendCommand('WHOIS bob', { window: '#chan' })).toBe(false);
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('WHOIS bob');
+    });
+
+    it('should label a user command with the window being looked at', async () => {
+      await enableCapabilities('labeled-response', 'batch');
+      const { takeLabel } = await import('../labels');
+
+      network.ircSendUserCommand('NICK newnick');
+
+      const sent = mockSendDirectRaw.mock.calls[0]?.[0] as string;
+      const label = /^@label=(\S+) NICK newnick$/.exec(sent)?.[1];
+      expect(takeLabel(label ?? '')).toEqual({ window: '#current' });
+    });
+
+    it('should send a command of several lines one line at a time, each labeled for the same window', async () => {
+      await enableCapabilities('labeled-response', 'batch');
+      const { takeLabel } = await import('../labels');
+
+      const labeled = network.ircSendCommand('PART #chan\nJOIN #chan\n', { window: '#chan' });
+
+      const sent = mockSendDirectRaw.mock.calls.map(([line]) => line as string);
+      expect(labeled).toBe(true);
+      expect(sent).toEqual([expect.stringMatching(/^@label=\S+ PART #chan$/), expect.stringMatching(/^@label=\S+ JOIN #chan$/)]);
+      const labels = sent.map((line) => /^@label=(\S+) /.exec(line)?.[1] ?? '');
+      expect(new Set(labels).size).toBe(2);
+      expect(labels.map((label) => takeLabel(label))).toEqual([{ window: '#chan' }, { window: '#chan' }]);
+    });
+
+    it('should send a command of several lines one line at a time without labeled-response', async () => {
+      await enableCapabilities();
+
+      expect(network.ircSendCommand('MODE #chan +b bob\nKICK #chan bob :bye', { window: '#chan' })).toBe(false);
+      expect(mockSendDirectRaw.mock.calls.map(([line]) => line)).toEqual(['MODE #chan +b bob', 'KICK #chan bob :bye']);
+    });
+
+    it('should not send or label an empty command', async () => {
+      await enableCapabilities('labeled-response', 'batch');
+
+      expect(network.ircSendCommand('', { window: '#chan' })).toBe(false);
+      expect(mockSendDirectRaw).not.toHaveBeenCalled();
+    });
   });
 
   describe('inactivity timeout', () => {
@@ -458,7 +732,23 @@ describe('network', () => {
         message: 'kernel.inactivityTimeoutReconnecting',
         time: expect.any(String),
         category: 'info',
+        color: MessageColor.info,
       });
+    });
+
+    it('ends the IRC session on inactivity timeout, not just on a natural close', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['irc.test.net:6667'],
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+
+      network.resetInactivityTimeout();
+      await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
+
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
     });
 
     it('should clear all typing indicators on inactivity timeout', async () => {
@@ -559,6 +849,7 @@ describe('network', () => {
         message: 'kernel.inactivityTimeoutReconnecting',
         time: expect.any(String),
         category: 'info',
+        color: MessageColor.info,
       });
     });
 
@@ -598,23 +889,6 @@ describe('network', () => {
       expect(mockSetAddMessageToAllChannels).not.toHaveBeenCalled();
     });
 
-    it('should save credentials before disconnect on inactivity timeout', async () => {
-      mockGetServer.mockReturnValue({
-        default: 0,
-        encoding: 'utf8',
-        network: 'TestNet',
-        servers: ['irc.test.net:6667'],
-      });
-      mockGetCurrentNick.mockReturnValue('testNick');
-
-      network.resetInactivityTimeout();
-
-      // Trigger timeout
-      await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
-    });
-
     it('should restore credentials when reconnecting after timeout', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
@@ -636,6 +910,152 @@ describe('network', () => {
     });
   });
 
+  describe('reachability watch', () => {
+    const INACTIVITY_TIMEOUT_MS = 120 * 1000;
+    const PING_LINE = /^PING :\d+$/;
+
+    const withServerAndNick = (): void => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['irc.test.net:6667'],
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+    };
+
+    afterEach(() => {
+      network.stopReachabilityWatch();
+    });
+
+    it('reconnects when the browser fires `online` while disconnected', async () => {
+      withServerAndNick();
+      network.startReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockRestoreSaslCredentials).toHaveBeenCalled();
+      expect(mockInitDirectWebSocket).toHaveBeenCalled();
+    });
+
+    it('announces the reconnect so later mid-flow notices have context', async () => {
+      withServerAndNick();
+      mockSetAddMessageToAllChannels.mockClear();
+      network.startReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'kernel.reconnecting' }),
+      );
+    });
+
+    it('does not announce a reconnect when the socket is still up', async () => {
+      withServerAndNick();
+      mockIsDirectConnected.mockReturnValue(true);
+      mockSetAddMessageToAllChannels.mockClear();
+      network.startReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockSetAddMessageToAllChannels).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'kernel.reconnecting' }),
+      );
+    });
+
+    it('reconnects when the tab becomes visible again', async () => {
+      withServerAndNick();
+      network.startReachabilityWatch();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalled();
+    });
+
+    it('ignores visibilitychange while the tab is still hidden', async () => {
+      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      withServerAndNick();
+      network.startReachabilityWatch();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      visibilitySpy.mockRestore();
+    });
+
+    it('probes a still-connected socket with a PING instead of reconnecting', async () => {
+      withServerAndNick();
+      mockIsDirectConnected.mockReturnValue(true);
+      network.startReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockSendDirectRaw).toHaveBeenCalledWith(expect.stringMatching(PING_LINE));
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when no server is configured', async () => {
+      mockGetServer.mockReturnValue(undefined);
+      mockGetCurrentNick.mockReturnValue('');
+      network.startReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockSendDirectRaw).not.toHaveBeenCalled();
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('does not connect while the wizard is still open, even with a saved server', async () => {
+      withServerAndNick();
+      mockGetIsWizardCompleted.mockReturnValue(false);
+      network.startReachabilityWatch();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      expect(mockSetIsConnecting).not.toHaveBeenCalled();
+    });
+
+    it('stops responding to events after stopReachabilityWatch', async () => {
+      withServerAndNick();
+      network.startReachabilityWatch();
+      network.stopReachabilityWatch();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('clears a spent retry budget so a reconnect can proceed', async () => {
+      withServerAndNick();
+
+      // Exhaust the fast-retry burst via the inactivity path.
+      for (let i = 0; i < 3; i++) {
+        network.resetInactivityTimeout();
+        await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
+        await vi.advanceTimersByTimeAsync(2000);
+      }
+      network.resetInactivityTimeout();
+      await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
+      mockInitDirectWebSocket.mockClear();
+
+      network.handleNetworkMaybeBack();
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalled();
+    });
+  });
+
   describe('active keepalive', () => {
     const KEEPALIVE_INTERVAL_MS = 30 * 1000;
     const PING_LINE = /^PING :\d+$/;
@@ -653,8 +1073,11 @@ describe('network', () => {
       network.stopKeepalive();
     });
 
-    it('does not PING before the first interval elapses', () => {
+    it('sends an immediate PING, then none before the next interval elapses', () => {
       network.startKeepalive();
+      expect(mockSendDirectRaw).toHaveBeenCalledTimes(1);
+      mockSendDirectRaw.mockClear();
+
       vi.advanceTimersByTime(KEEPALIVE_INTERVAL_MS - 1);
       expect(mockSendDirectRaw).not.toHaveBeenCalled();
       network.stopKeepalive();
@@ -673,6 +1096,7 @@ describe('network', () => {
     it('startKeepalive is idempotent (no duplicate timers)', () => {
       network.startKeepalive();
       network.startKeepalive(); // replaces the first timer, does not stack
+      mockSendDirectRaw.mockClear(); // drop the two immediate PINGs above
 
       vi.advanceTimersByTime(KEEPALIVE_INTERVAL_MS);
       const pings = mockSendDirectRaw.mock.calls.filter((c) =>
@@ -715,9 +1139,7 @@ describe('network', () => {
       // Start inactivity timeout
       network.resetInactivityTimeout();
 
-      // Trigger timeout - should save credentials
       await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
 
       // Wait for reconnect
       await vi.advanceTimersByTimeAsync(2000);
@@ -744,9 +1166,7 @@ describe('network', () => {
       // Start inactivity timeout
       network.resetInactivityTimeout();
 
-      // Trigger timeout - should save credentials
       await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
-      expect(mockSaveSaslCredentialsForReconnect).toHaveBeenCalled();
 
       // Wait for reconnect
       await vi.advanceTimersByTimeAsync(2000);
@@ -936,6 +1356,86 @@ describe('network', () => {
   });
 
   describe('ircReconnect', () => {
+    const reconnectServer = {
+      default: 0,
+      encoding: 'utf8',
+      network: 'TestNet',
+      servers: ['irc.test.net:6667'],
+    };
+
+    it('joins an in-flight reconnect instead of starting a second one', async () => {
+      // Regression: a second "Connect" click while the first was still
+      // decrypting credentials tore the transport down and connected again,
+      // and the second connect hit "Tauri IRC connection already in progress".
+      mockGetServer.mockReturnValue(reconnectServer);
+      mockGetCurrentNick.mockReturnValue('testNick');
+      let releaseRestore!: (value: boolean) => void;
+      mockRestoreSaslCredentials.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => { releaseRestore = resolve; }),
+      );
+
+      const first = network.ircReconnect();
+      const second = network.ircReconnect();
+
+      expect(second).toBe(first);
+      expect(mockDisconnectDirect).toHaveBeenCalledTimes(1);
+
+      releaseRestore(true);
+      await expect(first).resolves.toBe(true);
+      expect(mockInitDirectWebSocket).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to the saved password when the nick differs only in case', async () => {
+      mockGetServer.mockReturnValue(reconnectServer);
+      mockGetCurrentNick.mockReturnValue('testnick');
+      mockRestoreSaslCredentials.mockResolvedValueOnce(false);
+      mockGetEncryptedPassword.mockReturnValue('encrypted:myPassword');
+      mockGetPasswordNick.mockReturnValue('TestNick');
+
+      await network.ircReconnect();
+
+      expect(mockSetSaslCredentials).toHaveBeenCalledWith('testnick', 'myPassword');
+    });
+
+    it('allows a new reconnect once the previous one has settled', async () => {
+      mockGetServer.mockReturnValue(reconnectServer);
+      mockGetCurrentNick.mockReturnValue('testNick');
+
+      await network.ircReconnect();
+      await network.ircReconnect();
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledTimes(2);
+    });
+
+    it('marks the app connecting before awaiting credential restore', async () => {
+      // The "Connect" buttons are disabled off isConnecting; raising it only
+      // after the await left them clickable for the whole decrypt.
+      mockGetServer.mockReturnValue(reconnectServer);
+      mockGetCurrentNick.mockReturnValue('testNick');
+      let releaseRestore!: (value: boolean) => void;
+      mockRestoreSaslCredentials.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => { releaseRestore = resolve; }),
+      );
+
+      const pending = network.ircReconnect();
+      expect(mockSetIsConnecting).toHaveBeenCalledWith(true);
+
+      releaseRestore(true);
+      await pending;
+    });
+
+    it('clears the connecting state and rejects when the reconnect fails', async () => {
+      mockGetServer.mockReturnValue(reconnectServer);
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockRestoreSaslCredentials.mockRejectedValueOnce(new Error('decrypt failed'));
+
+      await expect(network.ircReconnect()).rejects.toThrow('decrypt failed');
+      expect(mockSetIsConnecting).toHaveBeenLastCalledWith(false);
+
+      // And the single-flight slot is released for the next attempt.
+      await expect(network.ircReconnect()).resolves.toBe(true);
+    });
+
     it('should return false when server is undefined', async () => {
       mockGetServer.mockReturnValue(undefined);
       mockGetCurrentNick.mockReturnValue('testNick');
@@ -976,7 +1476,7 @@ describe('network', () => {
       expect(mockInitDirectWebSocket).toHaveBeenCalled();
     });
 
-    it('should reset SASL state without clearing credentials', async () => {
+    it('ends the IRC session of the connection it replaces', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
         encoding: 'utf8',
@@ -987,8 +1487,21 @@ describe('network', () => {
 
       await network.ircReconnect();
 
-      expect(mockResetSaslState).toHaveBeenCalled();
-      expect(mockClearSaslCredentials).not.toHaveBeenCalled();
+      expect(sessionEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the credentials for the connection it opens', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['irc.test.net:6667'],
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+
+      await network.ircReconnect();
+
+      expect(mockForgetSessionCredentials).not.toHaveBeenCalled();
     });
 
     it('should restore SASL credentials before connecting', async () => {
@@ -1003,6 +1516,50 @@ describe('network', () => {
       await network.ircReconnect();
 
       expect(mockRestoreSaslCredentials).toHaveBeenCalled();
+    });
+
+    it('announces the reconnect by default (manual "Connect" affordances)', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['irc.test.net:6667'],
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockSetAddMessageToAllChannels.mockClear();
+
+      await network.ircReconnect();
+
+      expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'kernel.reconnecting' }),
+      );
+    });
+
+    it('stays quiet with announce: false (inactivity path posts its own message)', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['irc.test.net:6667'],
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockSetAddMessageToAllChannels.mockClear();
+
+      await network.ircReconnect({ announce: false });
+
+      expect(mockSetAddMessageToAllChannels).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'kernel.reconnecting' }),
+      );
+    });
+
+    it('does not announce when there is no server/nick to reconnect to', async () => {
+      mockGetServer.mockReturnValue(undefined);
+      mockGetCurrentNick.mockReturnValue('');
+      mockSetAddMessageToAllChannels.mockClear();
+
+      await network.ircReconnect();
+
+      expect(mockSetAddMessageToAllChannels).not.toHaveBeenCalled();
     });
 
     it('should disconnect existing connection before reconnecting', async () => {
@@ -1086,6 +1643,46 @@ describe('network', () => {
       expect(mockSetSaslCredentials).not.toHaveBeenCalled();
     });
 
+    it('should log in to the bouncer account kept with the server, not as the nick', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'bouncer.example.net',
+        servers: ['bouncer.example.net'],
+        bouncer: { account: 'alice', encryptedPassword: 'encrypted:bouncerPassword', networkId: '1' },
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockRestoreSaslCredentials.mockResolvedValue(false);
+      mockGetEncryptedPassword.mockReturnValue('encrypted:nickServPassword');
+      mockGetPasswordNick.mockReturnValue('testNick');
+
+      await network.ircReconnect();
+
+      expect(mockSetSaslCredentials).toHaveBeenCalledExactlyOnceWith('alice', 'bouncerPassword');
+    });
+
+    it('should connect without the bouncer account when its password cannot be decrypted', async () => {
+      mockGetServer.mockReturnValue({
+        default: 0,
+        encoding: 'utf8',
+        network: 'bouncer.example.net',
+        servers: ['bouncer.example.net'],
+        bouncer: { account: 'alice', encryptedPassword: 'bad-data' },
+      });
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockRestoreSaslCredentials.mockResolvedValue(false);
+      mockGetEncryptedPassword.mockReturnValue('encrypted:nickServPassword');
+      mockGetPasswordNick.mockReturnValue('testNick');
+      mockDecryptPersistent.mockRejectedValueOnce(new Error('decrypt failed'));
+
+      await network.ircReconnect();
+
+      // Not the NickServ password instead: that one is for the network, not the bouncer
+      expect(mockSetSaslCredentials).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(mockInitDirectWebSocket).toHaveBeenCalled();
+    });
+
     it('should handle persistent password decryption failure gracefully', async () => {
       mockGetServer.mockReturnValue({
         default: 0,
@@ -1109,7 +1706,96 @@ describe('network', () => {
     });
   });
 
+  describe('scheduleSTSUpgrade', () => {
+    const STS_PORT = 6697;
+    const plaintextServer = { default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test.net:6667'], tls: false };
+
+    const lastBackendParams = (): URLSearchParams => {
+      const { websocketUrl } = mockInitDirectWebSocket.mock.calls.at(-1)?.[0] as { websocketUrl: string };
+      return new URL(websocketUrl).searchParams;
+    };
+
+    const runScheduledUpgrade = async (onFailed: () => void = vi.fn()): Promise<void> => {
+      network.scheduleSTSUpgrade(STS_PORT, onFailed);
+      await vi.advanceTimersByTimeAsync(network.STS_UPGRADE_DELAY_MS);
+    };
+
+    beforeEach(() => {
+      mockGetServer.mockReturnValue(plaintextServer);
+      mockGetCurrentNick.mockReturnValue('testNick');
+    });
+
+    it('reconnects over TLS on the STS port with the credentials restored', async () => {
+      await runScheduledUpgrade();
+
+      expect(mockRestoreSaslCredentials).toHaveBeenCalledTimes(1);
+      expect(lastBackendParams().get('port')).toBe(String(STS_PORT));
+      expect(lastBackendParams().get('tls')).toBe('true');
+    });
+
+    it('joins a reconnect already in flight instead of opening a second connection', async () => {
+      // Regression (SIMPLE-IRC-CLIENT-APP-9): the upgrade connected on top of a running reconnect,
+      // and the Tauri transport threw "connection already in progress".
+      let releaseRestore!: (value: boolean) => void;
+      mockRestoreSaslCredentials.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => { releaseRestore = resolve; }),
+      );
+      const reconnect = network.ircReconnect({ announce: false });
+
+      await runScheduledUpgrade();
+      releaseRestore(true);
+      await reconnect;
+      await flushPromises();
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not connect once the user has disconnected', async () => {
+      network.scheduleSTSUpgrade(STS_PORT, vi.fn());
+
+      network.ircDisconnect();
+      await vi.advanceTimersByTimeAsync(network.STS_UPGRADE_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('reports the attempt as failed when the server has no host', async () => {
+      mockGetServer.mockReturnValue({ ...plaintextServer, servers: [''] });
+      const onFailed = vi.fn();
+
+      await runScheduledUpgrade(onFailed);
+
+      expect(onFailed).toHaveBeenCalledTimes(1);
+      expect(mockSetIsConnecting).toHaveBeenLastCalledWith(false);
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('reports the attempt as failed when there is no server to upgrade', async () => {
+      mockGetServer.mockReturnValue(undefined);
+      const onFailed = vi.fn();
+
+      await runScheduledUpgrade(onFailed);
+
+      expect(onFailed).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('ircAutoAuthenticate', () => {
+    it.each([
+      ['SASL already logged in', () => mockGetSaslState.mockReturnValue('success')],
+      ['IDENTIFY already went out on this connection', () => mockIsIdentifySent.mockReturnValue(true)],
+    ])('should not identify again when %s', async (_, arrange) => {
+      mockGetCurrentNick.mockReturnValue('testNick');
+      mockGetEncryptedPassword.mockReturnValue('encrypted:myPassword');
+      mockGetPasswordNick.mockReturnValue('testNick');
+      arrange();
+
+      const result = await network.ircAutoAuthenticate();
+
+      expect(result).toBe(false);
+      expect(mockSendDirectRaw).not.toHaveBeenCalled();
+    });
+
     it('should decrypt and send persistent password', async () => {
       mockGetCurrentNick.mockReturnValue('testNick');
       mockGetEncryptedPassword.mockReturnValue('encrypted:myPassword');
@@ -1142,6 +1828,17 @@ describe('network', () => {
 
       expect(result).toBe(false);
       expect(mockSendDirectRaw).not.toHaveBeenCalled();
+    });
+
+    it('matches the saved password nick case-insensitively', async () => {
+      mockGetCurrentNick.mockReturnValue('testnick');
+      mockGetEncryptedPassword.mockReturnValue('encrypted:myPassword');
+      mockGetPasswordNick.mockReturnValue('TestNick');
+
+      const result = await network.ircAutoAuthenticate();
+
+      expect(result).toBe(true);
+      expect(mockSendDirectRaw).toHaveBeenCalledWith('PRIVMSG NickServ :IDENTIFY myPassword');
     });
 
     it('should return false on decryption failure', async () => {

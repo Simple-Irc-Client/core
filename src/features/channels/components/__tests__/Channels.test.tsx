@@ -8,6 +8,7 @@ import * as DrawersContext from '@/providers/DrawersContext';
 import * as network from '@/network/irc/network';
 import { ChannelCategory } from '@shared/types';
 import type { Channel } from '@shared/types';
+import { useMonitorStore } from '@features/monitor/store/monitor';
 
 // Mock browser APIs for Dialog components
 beforeAll(() => {
@@ -26,6 +27,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+vi.stubGlobal('__GIT_REF__', 'abc1234');
+
 vi.mock('@/network/irc/network', () => ({
   ircJoinChannels: vi.fn(),
   ircPartChannel: vi.fn(),
@@ -36,6 +39,15 @@ const createChannel = (overrides: Partial<Channel> & { name: string }): Channel 
   unReadMessages: 0,
   ...overrides,
 });
+
+const getChannelContainer = (name: string): HTMLElement => {
+  const button = screen.getByRole('button', { name });
+  const container = button.parentElement;
+  if (!container) {
+    throw new Error(`Parent element not found for channel: ${name}`);
+  }
+  return container;
+};
 
 describe('Channels', () => {
   const mockSetCurrentChannelName = vi.fn();
@@ -51,6 +63,9 @@ describe('Channels', () => {
     isChannelsDrawerOpen?: boolean;
     isChannelListLoadingFinished?: boolean;
     channelsList?: { name: string; users: number; topic: string }[];
+    isConnected?: boolean;
+    lagMs?: number;
+    showLag?: boolean;
   } = {}) => {
     const {
       currentChannelName = '#test',
@@ -58,12 +73,15 @@ describe('Channels', () => {
       isChannelsDrawerOpen = true,
       isChannelListLoadingFinished = false,
       channelsList = [],
+      isConnected = true,
     } = overrides;
 
     vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
       selector({
         currentChannelName,
-        isConnected: true,
+        isConnected,
+        lagMs: overrides.lagMs,
+        showLag: overrides.showLag ?? true,
       } as unknown as settingsStore.SettingsStore)
     );
 
@@ -74,18 +92,20 @@ describe('Channels', () => {
 
     vi.spyOn(DrawersContext, 'useChannelsDrawer').mockReturnValue({
       isChannelsDrawerOpen,
-      setChannelsDrawerStatus: vi.fn(),
+      toggleChannelsDrawer: vi.fn(),
     });
 
     vi.spyOn(channelListStore, 'useChannelListStore').mockImplementation((selector) =>
       selector({
         finished: isChannelListLoadingFinished,
         channels: channelsList,
+        refusal: undefined,
         alisMode: false,
         listDeprecated: false,
         setAddChannel: vi.fn(),
         setClear: vi.fn(),
         setFinished: vi.fn(),
+        setRefused: vi.fn(),
         setAlisMode: vi.fn(),
         setListDeprecated: vi.fn(),
       })
@@ -118,6 +138,19 @@ describe('Channels', () => {
       expect(container.firstChild).toHaveClass('hidden');
     });
 
+    it('should render the app version at the bottom of the sidebar', () => {
+      setupMocks({
+        isChannelsDrawerOpen: true,
+        openChannelsShort: [createChannel({ name: '#general' })],
+      });
+
+      render(<Channels />);
+
+      const version = screen.getByTestId('app-version');
+      expect(version).toHaveTextContent('abc1234');
+      expect(screen.getByTestId('channels-sidebar').lastElementChild).toBe(version);
+    });
+
     it('should render channel buttons', () => {
       setupMocks({
         openChannelsShort: [
@@ -140,6 +173,32 @@ describe('Channels', () => {
       render(<Channels />);
 
       expect(screen.getByRole('button', { name: 'main.channels.join' })).toBeInTheDocument();
+    });
+  });
+
+  describe('Server lag', () => {
+    it('should show the lag next to the network name', () => {
+      setupMocks({ lagMs: 120 });
+
+      render(<Channels />);
+
+      expect(screen.getByText('120ms')).toBeInTheDocument();
+    });
+
+    it('should hide the lag when the user turned it off', () => {
+      setupMocks({ lagMs: 120, showLag: false });
+
+      render(<Channels />);
+
+      expect(screen.queryByText('120ms')).not.toBeInTheDocument();
+    });
+
+    it('should not show a lag before one is measured', () => {
+      setupMocks({ lagMs: undefined });
+
+      render(<Channels />);
+
+      expect(screen.queryByText(/\d+ms$/)).not.toBeInTheDocument();
     });
   });
 
@@ -186,6 +245,56 @@ describe('Channels', () => {
 
       const button = screen.getByRole('button', { name: 'Debug' });
       expect(button).toBeInTheDocument();
+    });
+  });
+
+  describe('DM presence dot', () => {
+    beforeEach(() => {
+      useMonitorStore.getState().clearAll();
+    });
+
+    it('should render an online presence dot for a priv channel that is monitored online', () => {
+      useMonitorStore.getState().setOnlineStatus('someUser', true);
+      setupMocks({
+        openChannelsShort: [createChannel({ name: 'someUser', category: ChannelCategory.priv })],
+      });
+
+      render(<Channels />);
+
+      expect(screen.getByLabelText('main.dmPresence.online')).toBeInTheDocument();
+    });
+
+    it('should render an offline presence dot for a priv channel that is monitored offline', () => {
+      useMonitorStore.getState().setOnlineStatus('someUser', false);
+      setupMocks({
+        openChannelsShort: [createChannel({ name: 'someUser', category: ChannelCategory.priv })],
+      });
+
+      render(<Channels />);
+
+      expect(screen.getByLabelText('main.dmPresence.offline')).toBeInTheDocument();
+    });
+
+    it('should not render a presence dot for a priv channel with unknown status', () => {
+      setupMocks({
+        openChannelsShort: [createChannel({ name: 'someUser', category: ChannelCategory.priv })],
+      });
+
+      render(<Channels />);
+
+      expect(screen.queryByLabelText('main.dmPresence.online')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('main.dmPresence.offline')).not.toBeInTheDocument();
+    });
+
+    it('should not render a presence dot for a non-priv channel', () => {
+      useMonitorStore.getState().setOnlineStatus('#general', true);
+      setupMocks({
+        openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
+      });
+
+      render(<Channels />);
+
+      expect(screen.queryByLabelText('main.dmPresence.online')).not.toBeInTheDocument();
     });
   });
 
@@ -273,7 +382,7 @@ describe('Channels', () => {
       expect(screen.queryByText('10')).not.toBeInTheDocument();
     });
 
-    it('should use destructive badge variant when channel has mention', () => {
+    it('should use the highlight color when channel has mention', () => {
       setupMocks({
         openChannelsShort: [createChannel({ name: '#general', unReadMessages: 3, hasMention: true })],
       });
@@ -281,10 +390,10 @@ describe('Channels', () => {
       render(<Channels />);
 
       const badge = screen.getByText('3');
-      expect(badge).toHaveClass('bg-destructive');
+      expect(badge).toHaveClass('bg-[var(--msg-highlight)]');
     });
 
-    it('should use default badge variant when channel has no mention', () => {
+    it('should use the default badge color when channel has no mention', () => {
       setupMocks({
         openChannelsShort: [createChannel({ name: '#general', unReadMessages: 3 })],
       });
@@ -293,20 +402,11 @@ describe('Channels', () => {
 
       const badge = screen.getByText('3');
       expect(badge).toHaveClass('bg-primary');
-      expect(badge).not.toHaveClass('bg-destructive');
+      expect(badge).not.toHaveClass('bg-[var(--msg-highlight)]');
     });
   });
 
   describe('Remove channel', () => {
-    const getChannelContainer = (name: string): HTMLElement => {
-      const button = screen.getByRole('button', { name });
-      const container = button.parentElement;
-      if (!container) {
-        throw new Error(`Parent element not found for channel: ${name}`);
-      }
-      return container;
-    };
-
     it('should show close button on hover for channel category', () => {
       setupMocks({
         openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
@@ -444,6 +544,65 @@ describe('Channels', () => {
       expect(mockSetCurrentChannelName).toHaveBeenCalledWith('Status', ChannelCategory.status);
     });
 
+    it('should still show the close button for a channel while disconnected', () => {
+      setupMocks({
+        isConnected: false,
+        openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
+      });
+
+      render(<Channels />);
+
+      const channelContainer = getChannelContainer('#general');
+      fireEvent.mouseEnter(channelContainer);
+
+      expect(screen.getByRole('button', { name: 'main.channels.leave' })).toBeInTheDocument();
+    });
+
+    it('should remove a channel locally instead of sending PART while disconnected', () => {
+      const mockSetRemoveChannel = vi.fn();
+      vi.spyOn(channelsStore, 'setRemoveChannel').mockImplementation(mockSetRemoveChannel);
+      vi.spyOn(settingsStore, 'getCurrentChannelName').mockReturnValue('#other');
+
+      setupMocks({
+        isConnected: false,
+        openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
+      });
+
+      render(<Channels />);
+
+      const channelContainer = getChannelContainer('#general');
+      fireEvent.mouseEnter(channelContainer);
+
+      const closeButton = screen.getByRole('button', { name: 'main.channels.leave' });
+      fireEvent.click(closeButton);
+
+      expect(mockSetRemoveChannel).toHaveBeenCalledWith('#general');
+      expect(network.ircPartChannel).not.toHaveBeenCalled();
+    });
+
+    it('should switch to Status when closing the currently focused channel while disconnected', () => {
+      const mockSetRemoveChannel = vi.fn();
+      vi.spyOn(channelsStore, 'setRemoveChannel').mockImplementation(mockSetRemoveChannel);
+      vi.spyOn(settingsStore, 'getCurrentChannelName').mockReturnValue('#general');
+
+      setupMocks({
+        isConnected: false,
+        currentChannelName: '#general',
+        openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
+      });
+
+      render(<Channels />);
+
+      const channelContainer = getChannelContainer('#general');
+      fireEvent.mouseEnter(channelContainer);
+
+      const closeButton = screen.getByRole('button', { name: 'main.channels.leave' });
+      fireEvent.click(closeButton);
+
+      expect(mockSetRemoveChannel).toHaveBeenCalledWith('#general');
+      expect(mockSetCurrentChannelName).toHaveBeenCalledWith('Status', ChannelCategory.status);
+    });
+
     it('should hide unread badge when close button is shown', () => {
       setupMocks({
         openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel, unReadMessages: 5 })],
@@ -458,6 +617,60 @@ describe('Channels', () => {
 
       expect(screen.queryByText('5')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'main.channels.leave' })).toBeInTheDocument();
+    });
+  });
+
+  describe('Tap reveals and navigates at once (touch)', () => {
+    it('should navigate and show the close button on a single tap, with no hover', () => {
+      setupMocks({
+        openChannelsShort: [createChannel({ name: '#general', category: ChannelCategory.channel })],
+      });
+
+      render(<Channels />);
+
+      const channelButton = screen.getByRole('button', { name: '#general' });
+      // Mobile browsers fire a click on tap without any preceding hover/mouseenter.
+      fireEvent.click(channelButton);
+
+      expect(mockSetCurrentChannelName).toHaveBeenCalledWith('#general', ChannelCategory.channel);
+      expect(screen.getByRole('button', { name: 'main.channels.leave' })).toBeInTheDocument();
+    });
+
+    it('should move the close button to the newly tapped channel', () => {
+      setupMocks({
+        openChannelsShort: [
+          createChannel({ name: '#general', category: ChannelCategory.channel }),
+          createChannel({ name: '#other', category: ChannelCategory.channel }),
+        ],
+      });
+
+      render(<Channels />);
+
+      fireEvent.click(screen.getByRole('button', { name: '#general' }));
+      expect(screen.getByRole('button', { name: 'main.channels.leave' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '#other' }));
+      expect(mockSetCurrentChannelName).toHaveBeenCalledWith('#other', ChannelCategory.channel);
+      expect(screen.getByRole('button', { name: 'main.channels.leave' })).toBeInTheDocument();
+    });
+
+    it('should call handleRemoveChannel when the revealed close button is tapped', () => {
+      const mockSetRemoveChannel = vi.fn();
+      vi.spyOn(channelsStore, 'setRemoveChannel').mockImplementation(mockSetRemoveChannel);
+      vi.spyOn(settingsStore, 'getCurrentChannelName').mockReturnValue('#other');
+
+      setupMocks({
+        openChannelsShort: [createChannel({ name: 'someUser', category: ChannelCategory.priv })],
+      });
+
+      render(<Channels />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'someUser' }));
+
+      const closeButton = screen.getByRole('button', { name: 'main.channels.leave' });
+      fireEvent.click(closeButton);
+
+      expect(mockSetRemoveChannel).toHaveBeenCalledWith('someUser');
     });
   });
 
@@ -578,7 +791,7 @@ describe('Channels', () => {
       expect(closeButtons).toHaveLength(0);
     });
 
-    it('should call setChannelsDrawerStatus when close button is clicked', () => {
+    it('should call toggleChannelsDrawer when close button is clicked', () => {
       const mockSetChannelsDrawerStatus = vi.fn();
       const channels = [createChannel({ name: '#test', category: ChannelCategory.channel })];
 
@@ -596,18 +809,20 @@ describe('Channels', () => {
 
       vi.spyOn(DrawersContext, 'useChannelsDrawer').mockReturnValue({
         isChannelsDrawerOpen: true,
-        setChannelsDrawerStatus: mockSetChannelsDrawerStatus,
+        toggleChannelsDrawer: mockSetChannelsDrawerStatus,
       });
 
       vi.spyOn(channelListStore, 'useChannelListStore').mockImplementation((selector) =>
         selector({
           finished: false,
           channels: [],
+          refusal: undefined,
           alisMode: false,
           listDeprecated: false,
           setAddChannel: vi.fn(),
           setClear: vi.fn(),
           setFinished: vi.fn(),
+          setRefused: vi.fn(),
           setAlisMode: vi.fn(),
           setListDeprecated: vi.fn(),
         })
@@ -677,7 +892,7 @@ describe('Channels', () => {
       expect(network.ircJoinChannels).not.toHaveBeenCalled();
     });
 
-    it('should show destructive badge on multiple channels with hasMention', () => {
+    it('should show the highlight color on multiple channels with hasMention', () => {
       setupMocks({
         openChannelsShort: [
           createChannel({ name: '#channel1', unReadMessages: 2, hasMention: true }),
@@ -689,8 +904,8 @@ describe('Channels', () => {
 
       const badge1 = screen.getByText('2');
       const badge2 = screen.getByText('5');
-      expect(badge1).toHaveClass('bg-destructive');
-      expect(badge2).toHaveClass('bg-destructive');
+      expect(badge1).toHaveClass('bg-[var(--msg-highlight)]');
+      expect(badge2).toHaveClass('bg-[var(--msg-highlight)]');
     });
   });
 });

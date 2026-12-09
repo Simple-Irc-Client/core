@@ -13,3 +13,9 @@ dist
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+
+coverage
+
+# Superpowers (Claude Code) specs, plans and scratch workspaces
+/docs/superpowers/
+/.superpowers/

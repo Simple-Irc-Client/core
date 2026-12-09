@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { UserPlus, X } from 'lucide-react';
 import { setAddChannel } from '@features/channels/store/channels';
 import { setCurrentChannelName, useSettingsStore } from '@features/settings/store/settings';
-import { useMonitorStore } from '@features/monitor/store/monitor';
+import { monitorKey, useMonitorStore } from '@features/monitor/store/monitor';
 import { useFriendsStore } from '@features/friends/store/friends';
 import { removeFriend } from '@features/friends/friends';
 import { ChannelCategory } from '@shared/types';
@@ -21,10 +21,9 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
   const { t } = useTranslation();
 
   const server = useSettingsStore((state) => state.server);
-  const currentChannelName = useSettingsStore((state) => state.currentChannelName);
   const friendsByNetwork = useFriendsStore((state) => state.friendsByNetwork);
   const monitoredUsers = useMonitorStore((state) => state.monitoredUsers);
-  const { setChannelsDrawerStatus } = useChannelsDrawer();
+  const { toggleChannelsDrawer } = useChannelsDrawer();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [hoveredFriend, setHoveredFriend] = useState('');
@@ -34,7 +33,7 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
   const friends = useMemo(() => {
     const nicks = network !== undefined ? (friendsByNetwork[network] ?? []) : [];
     return nicks
-      .map((nick) => ({ nick, online: monitoredUsers.get(nick.toLowerCase())?.online ?? false }))
+      .map((nick) => ({ nick, online: monitoredUsers.get(monitorKey(nick))?.online ?? false }))
       .sort((a, b) => (a.online === b.online ? a.nick.localeCompare(b.nick) : (a.online ? -1 : 1)));
   }, [network, friendsByNetwork, monitoredUsers]);
 
@@ -45,9 +44,8 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
   const handleFriendClick = (nick: string): void => {
     setAddChannel(nick, ChannelCategory.priv);
     setCurrentChannelName(nick, ChannelCategory.priv);
-    // Close drawer on mobile/tablet (below lg breakpoint)
     if (globalThis.matchMedia?.('(max-width: 1023px)').matches) {
-      setChannelsDrawerStatus();
+      toggleChannelsDrawer();
     }
   };
 
@@ -79,34 +77,42 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
           onMouseLeave={() => setHoveredFriend('')}
           className="relative"
         >
-          <button
-            aria-label={friend.nick}
-            aria-current={currentChannelName === friend.nick ? 'page' : undefined}
-            onClick={() => handleFriendClick(friend.nick)}
-            className={cn(
-              `w-full flex items-center gap-2 px-4 py-2 text-left ${fontSizeClass} hover:bg-muted`,
-              currentChannelName === friend.nick && 'bg-muted',
-            )}
-          >
-            <span className="min-w-7.5 flex items-center justify-center">
-              <span
-                role="img"
-                aria-label={friend.online ? t('main.friends.online') : t('main.friends.offline')}
-                className={cn('h-2.5 w-2.5 rounded-full', friend.online ? 'bg-green-500' : 'border border-muted-foreground/60')}
-              />
-            </span>
-            <span className={cn('flex-1', !friend.online && 'text-muted-foreground')}>{friend.nick}</span>
-          </button>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  aria-label={friend.nick}
+                  onClick={() => handleFriendClick(friend.nick)}
+                  className={`w-full flex items-center gap-2 pl-4 pr-10 py-2 text-left ${fontSizeClass} hover:bg-muted`}
+                >
+                  <span className="min-w-7.5 flex items-center justify-center">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          role="img"
+                          aria-label={friend.online ? t('main.friends.online') : t('main.friends.offline')}
+                          className={cn('h-2.5 w-2.5 rounded-full', friend.online ? 'bg-green-500' : 'border border-muted-foreground/60')}
+                        />
+                      </TooltipTrigger>
+                      <TooltipContent>{friend.online ? t('main.friends.online') : t('main.friends.offline')}</TooltipContent>
+                    </Tooltip>
+                  </span>
+                  <span className={cn('flex-1 min-w-0 truncate', !friend.online && 'text-muted-foreground')}>{friend.nick}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{friend.nick}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
           {hoveredFriend === friend.nick && (
             <div className="absolute right-2 top-1/2 -translate-y-1/2">
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label={t('main.friends.remove', { nick: friend.nick })}
-                className="h-8 w-8"
+                className="h-7 w-7 rounded-full bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => removeFriend(friend.nick)}
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </Button>
             </div>
           )}

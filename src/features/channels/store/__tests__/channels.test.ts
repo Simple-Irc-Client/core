@@ -1,4 +1,8 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { get as idbGet, set as idbSet } from 'idb-keyval';
+import * as settingsFile from '@features/settings/store/settings';
+import { DEFAULT_CASE_MAPPING, namesEqual } from '@shared/lib/caseMapping';
+import { maxMessages, maxViewedMessages } from '@/config/config';
 import {
   useChannelsStore,
   setAddChannel,
@@ -20,12 +24,21 @@ import {
   clearAllTyping,
   setClearUnreadMessages,
   setIncreaseUnreadMessages,
+  setUnreadMessages,
   setHasMention,
   isPriv,
   isChannel,
+  setAddMessage,
+  setAddHistoryPage,
+  mergeHistoryPage,
+  setUpdateMessage,
+  setRenameChannel,
+  migrateChannels,
+  setChannelsClearAll,
+  loadSavedChannels,
 } from '@features/channels/store/channels';
 import { ChannelCategory, MessageCategory } from '@shared/types';
-import type { Message } from '@shared/types';
+import type { Channel, ChannelExtended, Message } from '@shared/types';
 
 vi.mock('idb-keyval', () => ({
   get: vi.fn(() => Promise.resolve(null)),
@@ -36,6 +49,10 @@ vi.mock('idb-keyval', () => ({
 vi.mock('@features/settings/store/settings', () => ({
   getCurrentChannelName: vi.fn(() => '#test'),
   getChannelTypes: vi.fn(() => ['#', '&']),
+  // Real folding: the store's channel identity depends on it
+  getCaseMapping: vi.fn(() => DEFAULT_CASE_MAPPING),
+  isSameName: vi.fn((a: string, b: string) => namesEqual(a, b)),
+  setCurrentChannelName: vi.fn(),
 }));
 
 const mockSetUpdateTyping = vi.fn();
@@ -57,6 +74,12 @@ const createMessage = (id: string, message: string, target: string): Message => 
   time: new Date().toISOString(),
   category: MessageCategory.default,
 });
+
+const createMessageAt = (id: string, message: string, target: string, time: string): Message => ({
+  ...createMessage(id, message, target),
+  time,
+});
+
 
 describe('channels store', () => {
   beforeEach(() => {
@@ -204,10 +227,108 @@ describe('channels store', () => {
   });
 
   describe('messages', () => {
+    describe('placing a chathistory page', () => {
+      const at = (id: string, time: string): Message => createMessageAt(id, id, '#test', time);
+      const ids = (messages: Message[]): string[] => messages.map((message) => message.id);
+
+      it('should place older history above what is shown, in the page order', () => {
+        const shown = [at('joined', '2026-10-22T10:05:00.000Z')];
+
+        const merged = mergeHistoryPage(shown, [at('a', '2026-10-22T10:00:00.000Z'), at('b', '2026-10-22T10:01:00.000Z')]);
+
+        expect(ids(merged)).toEqual(['a', 'b', 'joined']);
+      });
+
+      it('should fill a gap between what is shown, by time', () => {
+        const shown = [at('old', '2026-10-22T10:00:00.000Z'), at('joined', '2026-10-22T10:05:00.000Z')];
+
+        const merged = mergeHistoryPage(shown, [at('missed', '2026-10-22T10:02:00.000Z')]);
+
+        expect(ids(merged)).toEqual(['old', 'missed', 'joined']);
+      });
+
+      it('should keep the server order of a burst sharing one millisecond, pinned by the messages it already has', () => {
+        const burst = '2026-10-22T10:02:00.000Z';
+        const shown = [at('32', burst), at('33', burst), at('joined', '2026-10-22T10:05:00.000Z')];
+
+        const merged = mergeHistoryPage(shown, [at('30', burst), at('31', burst), at('32', burst), at('33', burst)]);
+
+        expect(ids(merged)).toEqual(['30', '31', '32', '33', 'joined']);
+      });
+
+      it('should place a page asked for as older than a message above it, even sharing its millisecond', () => {
+        const burst = '2026-10-22T10:02:00.000Z';
+        const shown = [at('32', burst), at('33', burst), at('joined', '2026-10-22T10:05:00.000Z')];
+
+        const merged = mergeHistoryPage(shown, [at('30', burst), at('31', burst)], '32');
+
+        expect(ids(merged)).toEqual(['30', '31', '32', '33', 'joined']);
+      });
+
+      it('should place what comes after a message it already has below that message', () => {
+        const burst = '2026-10-22T10:02:00.000Z';
+        const shown = [at('since', burst), at('joined', '2026-10-22T10:05:00.000Z')];
+
+        const merged = mergeHistoryPage(shown, [at('since', burst), at('next', burst), at('later', '2026-10-22T10:03:00.000Z')]);
+
+        expect(ids(merged)).toEqual(['since', 'next', 'later', 'joined']);
+      });
+
+      it('should not add a message twice', () => {
+        const shown = [at('a', '2026-10-22T10:00:00.000Z')];
+
+        expect(ids(mergeHistoryPage(shown, [at('a', '2026-10-22T10:00:00.000Z')]))).toEqual(['a']);
+      });
+
+      it('should place pages for each window they belong to', () => {
+        setAddChannel('#test', ChannelCategory.channel);
+        setAddMessage(at('joined', '2026-10-22T10:05:00.000Z'));
+
+        setAddHistoryPage([at('a', '2026-10-22T10:00:00.000Z'), { ...at('dm', '2026-10-22T10:01:00.000Z'), target: 'Friend' }]);
+
+        expect(ids(getMessages('#test'))).toEqual(['a', 'joined']);
+        expect(ids(getMessages('Friend'))).toEqual(['dm']);
+      });
+    });
+
+    it('should append a live message even when it is older than the last one', () => {
+      setAddChannel('#test', ChannelCategory.channel);
+      setAddMessage(createMessageAt('local', 'local', '#test', '2026-10-22T10:05:00.000Z'));
+
+      setAddMessage(createMessageAt('server', 'server', '#test', '2026-10-22T10:04:59.000Z'));
+
+      expect(getMessages('#test').map((message) => message.id)).toEqual(['local', 'server']);
+    });
+
+    it('should keep the newest maxMessages in a window not being read', () => {
+      setAddChannel('#other', ChannelCategory.channel);
+
+      for (let index = 0; index <= maxMessages; index++) {
+        setAddMessage(createMessage(`m${index}`, 'text', '#other'));
+      }
+
+      const messages = getMessages('#other');
+      expect(messages.length).toBe(maxMessages);
+      expect(messages[0]?.id).toBe('m1');
+    });
+
+    it('should keep more in the window being read, so history scrolled back to stays', () => {
+      setAddChannel('#test', ChannelCategory.channel);
+
+      for (let index = 0; index <= maxMessages; index++) {
+        setAddMessage(createMessage(`m${index}`, 'text', '#test'));
+      }
+      expect(getMessages('#test').length).toBe(maxMessages + 1);
+
+      setAddHistoryPage(Array.from({ length: maxViewedMessages }, (_, index) => createMessageAt(`h${index}`, 'text', '#test', '2000-01-01T00:00:00.000Z')));
+      expect(getMessages('#test').length).toBe(maxViewedMessages);
+      expect(getMessages('#test').at(-1)?.id).toBe(`m${maxMessages}`);
+    });
+
     it('should add message to channel', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'), maxMessages);
 
       const messages = getMessages('#test');
       expect(messages.length).toBe(1);
@@ -217,8 +338,8 @@ describe('channels store', () => {
     it('should add multiple messages', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'));
-      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test'), maxMessages);
 
       const messages = getMessages('#test');
       expect(messages.length).toBe(2);
@@ -233,7 +354,7 @@ describe('channels store', () => {
       setAddChannel('#test1', ChannelCategory.channel);
       setAddChannel('#test2', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test1'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test1'), maxMessages);
 
       expect(getMessages('#test1').length).toBe(1);
       expect(getMessages('#test2').length).toBe(0);
@@ -242,8 +363,8 @@ describe('channels store', () => {
     it('should not add duplicate message with same id', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'));
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'), maxMessages);
 
       expect(getMessages('#test').length).toBe(1);
     });
@@ -251,8 +372,8 @@ describe('channels store', () => {
     it('should not add duplicate even with different message text', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'));
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Different text', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Different text', '#test'), maxMessages);
 
       const messages = getMessages('#test');
       expect(messages.length).toBe(1);
@@ -262,8 +383,8 @@ describe('channels store', () => {
     it('should add messages with different ids', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'));
-      useChannelsStore.getState().setAddMessage(createMessage('msg-2', 'World', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('msg-2', 'World', '#test'), maxMessages);
 
       expect(getMessages('#test').length).toBe(2);
     });
@@ -272,8 +393,8 @@ describe('channels store', () => {
       setAddChannel('#test1', ChannelCategory.channel);
       setAddChannel('#test2', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test1'));
-      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test2'));
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test1'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('msg-1', 'Hello', '#test2'), maxMessages);
 
       expect(getMessages('#test1').length).toBe(1);
       expect(getMessages('#test2').length).toBe(1);
@@ -282,8 +403,8 @@ describe('channels store', () => {
     it('should clear messages for a specific channel', () => {
       setAddChannel('#test', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'));
-      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test'), maxMessages);
       expect(getMessages('#test').length).toBe(2);
 
       setClearMessages('#test');
@@ -295,8 +416,8 @@ describe('channels store', () => {
       setAddChannel('#test1', ChannelCategory.channel);
       setAddChannel('#test2', ChannelCategory.channel);
 
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test1'));
-      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test2'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'Hello', '#test1'), maxMessages);
+      useChannelsStore.getState().setAddMessage(createMessage('2', 'World', '#test2'), maxMessages);
 
       setClearMessages('#test1');
 
@@ -537,6 +658,17 @@ describe('channels store', () => {
       const shortListChannel = useChannelsStore.getState().openChannelsShortList.find((c) => c.name === '#test');
       expect(shortListChannel?.unReadMessages).toBe(1);
     });
+
+    it('should replace the count and the mention flag in both lists', () => {
+      setAddChannel('#test', ChannelCategory.channel);
+      setIncreaseUnreadMessages('#test');
+      setHasMention('#test');
+
+      setUnreadMessages('#TEST', 3, false);
+
+      expect(getChannel('#test')).toEqual(expect.objectContaining({ unReadMessages: 3, hasMention: false }));
+      expect(useChannelsStore.getState().openChannelsShortList.find((c) => c.name === '#test')).toEqual(expect.objectContaining({ unReadMessages: 3, hasMention: false }));
+    });
   });
 
   describe('isPriv', () => {
@@ -593,10 +725,10 @@ describe('channels store', () => {
 
     it('should not mutate messages array when adding message', () => {
       setAddChannel('#test', ChannelCategory.channel);
-      useChannelsStore.getState().setAddMessage(createMessage('1', 'First', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('1', 'First', '#test'), maxMessages);
       const messagesBefore = getChannel('#test')?.messages;
 
-      useChannelsStore.getState().setAddMessage(createMessage('2', 'Second', '#test'));
+      useChannelsStore.getState().setAddMessage(createMessage('2', 'Second', '#test'), maxMessages);
       const messagesAfter = getChannel('#test')?.messages;
 
       expect(messagesBefore).not.toBe(messagesAfter);
@@ -689,6 +821,515 @@ describe('channels store', () => {
 
       const shortListChannel = useChannelsStore.getState().openChannelsShortList.find((c) => c.name === '#test');
       expect(shortListChannel?.hasMention).toBe(false);
+    });
+  });
+
+  // Reported by a user: two "#religie" entries in the channel list - one showing
+  // only the system messages, the other the actual chat, and removing either one
+  // left the other behind.
+  describe('channel name casing', () => {
+    it('should not open a second window when the server echoes a different casing', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+
+      setAddMessage(createMessage('1', 'hello', '#Religie'));
+
+      expect(useChannelsStore.getState().openChannels.length).toBe(1);
+      expect(useChannelsStore.getState().openChannelsShortList.length).toBe(1);
+      expect(getMessages('#religie').length).toBe(1);
+    });
+
+    it('should find an existing channel regardless of the casing asked for', () => {
+      setAddChannel('#Religie', ChannelCategory.channel);
+
+      expect(existChannel('#religie')).toBe(true);
+      expect(existChannel('#RELIGIE')).toBe(true);
+      expect(getChannel('#religie')?.name).toBe('#Religie');
+      expect(getCategory('#religie')).toBe(ChannelCategory.channel);
+    });
+
+    it('should not add a duplicate when setAddChannel is called with another casing', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+      setAddChannel('#Religie', ChannelCategory.channel);
+
+      expect(useChannelsStore.getState().openChannels.length).toBe(1);
+    });
+
+    it('should remove the channel whatever casing the remove is asked for', () => {
+      setAddChannel('#Religie', ChannelCategory.channel);
+
+      setRemoveChannel('#religie');
+
+      expect(existChannel('#Religie')).toBe(false);
+      expect(useChannelsStore.getState().openChannels.length).toBe(0);
+      expect(useChannelsStore.getState().openChannelsShortList.length).toBe(0);
+    });
+
+    it('should route topic, messages and typing to the one window', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+
+      setTopic('#Religie', 'a topic');
+      setAddMessage(createMessage('1', 'chat', '#RELIGIE'));
+      setTyping('#Religie', 'someone', 'active');
+
+      expect(getTopic('#religie')).toBe('a topic');
+      expect(getMessages('#religie').length).toBe(1);
+      expect(getTyping('#religie')).toEqual(['someone']);
+    });
+
+    it('should treat DM windows for the same nick as one', () => {
+      setAddChannel('Merovingian', ChannelCategory.priv);
+
+      setAddMessage(createMessage('1', 'hi', 'merovingian'));
+
+      expect(useChannelsStore.getState().openChannels.length).toBe(1);
+      expect(getMessages('Merovingian').length).toBe(1);
+    });
+
+    it('should still keep genuinely different channels apart', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+      setAddChannel('#religia', ChannelCategory.channel);
+
+      expect(useChannelsStore.getState().openChannels.length).toBe(2);
+    });
+  });
+
+  describe('setRenameChannel', () => {
+    it('should adopt the server casing in both lists', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+
+      setRenameChannel('#religie', '#Religie');
+
+      expect(getChannel('#religie')?.name).toBe('#Religie');
+      expect(useChannelsStore.getState().openChannelsShortList[0]?.name).toBe('#Religie');
+    });
+
+    it('should keep the messages and retarget them at the new name', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+      setAddMessage(createMessage('1', 'chat', '#religie'));
+
+      setRenameChannel('#religie', '#Religie');
+
+      const messages = getMessages('#Religie');
+      expect(messages.length).toBe(1);
+      expect(messages[0]?.target).toBe('#Religie');
+    });
+
+    it('should do nothing when the channel is not open', () => {
+      setRenameChannel('#religie', '#Religie');
+
+      expect(useChannelsStore.getState().openChannels.length).toBe(0);
+    });
+
+    it('should do nothing when the name is unchanged', () => {
+      setAddChannel('#religie', ChannelCategory.channel);
+      const before = useChannelsStore.getState().openChannels;
+
+      setRenameChannel('#religie', '#religie');
+
+      expect(useChannelsStore.getState().openChannels).toBe(before);
+    });
+
+    it('should follow the rename when the renamed window is the one currently viewed (matched by its old name, not the new one)', () => {
+      // A DM window renaming after its peer's NICK: 'Bob' and 'Bob2' are not
+      // the same name under any case-folding, so only matching against `from`
+      // (the identity before the rename) can catch this — matching against
+      // `to` only worked by coincidence for same-name-different-casing JOINs.
+      setAddChannel('Bob', ChannelCategory.priv);
+      vi.mocked(settingsFile.getCurrentChannelName).mockReturnValue('Bob');
+      const mockSetCurrentChannelName = vi.mocked(settingsFile.setCurrentChannelName);
+      mockSetCurrentChannelName.mockClear();
+
+      setRenameChannel('Bob', 'Bob2');
+
+      expect(mockSetCurrentChannelName).toHaveBeenCalledWith('Bob2', ChannelCategory.priv);
+    });
+
+    it('should not touch the current view when renaming a window that is not the one currently viewed', () => {
+      setAddChannel('Bob', ChannelCategory.priv);
+      vi.mocked(settingsFile.getCurrentChannelName).mockReturnValue('#test');
+      const mockSetCurrentChannelName = vi.mocked(settingsFile.setCurrentChannelName);
+      mockSetCurrentChannelName.mockClear();
+
+      setRenameChannel('Bob', 'Bob2');
+
+      expect(mockSetCurrentChannelName).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('migrateChannels', () => {
+    const channel = (name: string, overrides: Partial<ChannelExtended> = {}): ChannelExtended => ({
+      name,
+      category: ChannelCategory.channel,
+      messages: [],
+      topic: '',
+      topicSetBy: '',
+      topicSetTime: 0,
+      unReadMessages: 0,
+      typing: [],
+      ...overrides,
+    });
+
+    const shortListChannel = (name: string, overrides: Partial<Channel> = {}): Channel => ({
+      name,
+      category: ChannelCategory.channel,
+      unReadMessages: 0,
+      ...overrides,
+    });
+
+    it('should merge case-duplicate channels into one window', () => {
+      const migrated = migrateChannels({
+        openChannels: [channel('#religie'), channel('#Religie')],
+        openChannelsShortList: [shortListChannel('#religie'), shortListChannel('#Religie')],
+      }, 1);
+
+      expect(migrated.openChannels.length).toBe(1);
+      expect(migrated.openChannelsShortList.length).toBe(1);
+    });
+
+    it('should keep the first name so a later JOIN can correct it', () => {
+      const migrated = migrateChannels({
+        openChannels: [channel('#religie'), channel('#Religie')],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.name).toBe('#religie');
+    });
+
+    it('should interleave the messages of both windows by time', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { messages: [
+            createMessageAt('sys-1', 'connected', '#religie', '2026-07-30T10:00:00.000Z'),
+            createMessageAt('sys-2', 'connected', '#religie', '2026-07-30T12:00:00.000Z'),
+          ] }),
+          channel('#Religie', { messages: [
+            createMessageAt('chat-1', 'hello', '#Religie', '2026-07-30T11:00:00.000Z'),
+          ] }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.messages.map((message) => message.id)).toEqual(['sys-1', 'chat-1', 'sys-2']);
+    });
+
+    it('should drop messages that both windows already hold', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { messages: [createMessage('same', 'hello', '#religie')] }),
+          channel('#Religie', { messages: [createMessage('same', 'hello', '#Religie')] }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.messages.length).toBe(1);
+    });
+
+    it('should cap the merged history at maxMessages', () => {
+      const many = (prefix: string, count: number): Message[] =>
+        Array.from({ length: count }, (_, index) => createMessageAt(`${prefix}-${index}`, 'm', '#religie', `2026-07-30T10:00:${String(index % 60).padStart(2, '0')}.000Z`));
+
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { messages: many('a', 250) }),
+          channel('#Religie', { messages: many('b', 250) }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.messages.length).toBe(300);
+    });
+
+    it('should carry over the topic from the window that has one', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie'),
+          channel('#Religie', { topic: 'the topic', topicSetBy: 'op', topicSetTime: 42 }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.topic).toBe('the topic');
+      expect(migrated.openChannels[0]?.topicSetBy).toBe('op');
+      expect(migrated.openChannels[0]?.topicSetTime).toBe(42);
+    });
+
+    it('should keep the topic of the first window when both have one', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { topic: 'first' }),
+          channel('#Religie', { topic: 'second' }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.topic).toBe('first');
+    });
+
+    it('should add up the unread counts and keep a mention from either window', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { unReadMessages: 2 }),
+          channel('#Religie', { unReadMessages: 3, hasMention: true }),
+        ],
+        openChannelsShortList: [
+          shortListChannel('#religie', { unReadMessages: 2 }),
+          shortListChannel('#Religie', { unReadMessages: 3, hasMention: true }),
+        ],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.unReadMessages).toBe(5);
+      expect(migrated.openChannels[0]?.hasMention).toBe(true);
+      expect(migrated.openChannelsShortList[0]?.unReadMessages).toBe(5);
+      expect(migrated.openChannelsShortList[0]?.hasMention).toBe(true);
+    });
+
+    it('should keep metadata from whichever window carries it', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie'),
+          channel('#Religie', { avatar: 'https://avatar.png', displayName: 'Religie' }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.avatar).toBe('https://avatar.png');
+      expect(migrated.openChannels[0]?.displayName).toBe('Religie');
+    });
+
+    it('should drop stale typing state', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('#religie', { typing: ['someone'] }),
+          channel('#Religie', { typing: ['other'] }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels[0]?.typing).toEqual([]);
+    });
+
+    it('should merge DM windows for the same nick', () => {
+      const migrated = migrateChannels({
+        openChannels: [
+          channel('Merovingian', { category: ChannelCategory.priv }),
+          channel('merovingian', { category: ChannelCategory.priv }),
+        ],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels.length).toBe(1);
+    });
+
+    it('should leave channels that only differ outside ASCII alone', () => {
+      // ascii folding is the conservative choice: it must never join two
+      // channels a server with another CASEMAPPING considers distinct
+      const migrated = migrateChannels({
+        openChannels: [channel('#a[b]'), channel('#a{b}')],
+        openChannelsShortList: [],
+      }, 1);
+
+      expect(migrated.openChannels.length).toBe(2);
+    });
+
+    it('should leave an already migrated state untouched', () => {
+      const state = { openChannels: [channel('#religie'), channel('#Religie')], openChannelsShortList: [] };
+
+      const migrated = migrateChannels(state, 2);
+
+      expect(migrated.openChannels.length).toBe(2);
+    });
+
+    it('should survive persisted state that is missing or malformed', () => {
+      expect(migrateChannels({}, 1).openChannels).toEqual([]);
+      expect(migrateChannels({ openChannels: 'nonsense' }, 1).openChannels).toEqual([]);
+      expect(migrateChannels(undefined, 1).openChannels).toEqual([]);
+      expect(migrateChannels({ openChannels: [null, 42, { noName: true }, channel('#ok')] }, 1).openChannels.length).toBe(1);
+    });
+  });
+
+  describe('setUpdateMessage', () => {
+    beforeEach(() => {
+      useChannelsStore.setState({ openChannels: [], openChannelsShortList: [] });
+      setAddChannel('bob', ChannelCategory.priv);
+    });
+
+    const message = (id: string, text: string, extra: Partial<Message> = {}): Message => ({
+      id,
+      message: text,
+      target: 'bob',
+      time: '2026-08-10T10:00:00.000Z',
+      category: MessageCategory.default,
+      ...extra,
+    });
+
+    it('should patch a message without moving it', () => {
+      setAddMessage(message('a', 'first'));
+      setAddMessage(message('b', 'placeholder', { e2ee: 'decrypting' }));
+      setAddMessage(message('c', 'third'));
+
+      setUpdateMessage('bob', 'b', { message: 'decrypted', e2ee: 'ok' });
+
+      const messages = getMessages('bob');
+      expect(messages.map((entry) => entry.message)).toEqual(['first', 'decrypted', 'third']);
+      expect(messages[1]?.e2ee).toBe('ok');
+    });
+
+    it('should leave other fields of the patched message intact', () => {
+      setAddMessage(message('a', 'placeholder', { e2ee: 'decrypting', highlight: true }));
+
+      setUpdateMessage('bob', 'a', { message: 'real text', e2ee: 'ok' });
+
+      expect(getMessages('bob')[0]).toMatchObject({ message: 'real text', e2ee: 'ok', highlight: true });
+    });
+
+    it('should do nothing for an unknown message id', () => {
+      setAddMessage(message('a', 'only'));
+
+      setUpdateMessage('bob', 'missing', { message: 'should not appear' });
+
+      expect(getMessages('bob').map((entry) => entry.message)).toEqual(['only']);
+    });
+
+    it('should do nothing for an unknown channel', () => {
+      setAddMessage(message('a', 'only'));
+
+      expect(() => { setUpdateMessage('nobody', 'a', { message: 'x' }); }).not.toThrow();
+      expect(getMessages('bob').map((entry) => entry.message)).toEqual(['only']);
+    });
+
+    it('should match the channel case-insensitively', () => {
+      setAddMessage(message('a', 'placeholder'));
+
+      setUpdateMessage('BOB', 'a', { message: 'patched' });
+
+      expect(getMessages('bob')[0]?.message).toBe('patched');
+    });
+  });
+
+  describe('persistence of encrypted messages', () => {
+    /** The real partialize the persist middleware is wired with. */
+    const partialize = (): ((state: unknown) => { openChannels: ChannelExtended[] }) =>
+      useChannelsStore.persist.getOptions().partialize as unknown as (state: unknown) => { openChannels: ChannelExtended[] };
+
+    beforeEach(() => {
+      useChannelsStore.setState({ openChannels: [], openChannelsShortList: [] });
+      setAddChannel('bob', ChannelCategory.priv);
+    });
+
+    const message = (id: string, text: string, extra: Partial<Message> = {}): Message => ({
+      id,
+      message: text,
+      target: 'bob',
+      time: '2026-08-10T10:00:00.000Z',
+      category: MessageCategory.default,
+      ...extra,
+    });
+
+    it('should keep end-to-end encrypted messages out of storage', () => {
+      setAddMessage(message('a', 'plaintext dm'));
+      setAddMessage(message('b', 'secret', { e2ee: 'ok' }));
+      setAddMessage(message('c', 'still decrypting', { e2ee: 'decrypting' }));
+      setAddMessage(message('d', 'could not decrypt', { e2ee: 'failed' }));
+
+      const persisted = partialize()(useChannelsStore.getState());
+
+      expect(persisted.openChannels[0]?.messages.map((entry) => entry.message)).toEqual(['plaintext dm']);
+    });
+
+    it('should not disturb the in-memory messages while persisting', () => {
+      setAddMessage(message('a', 'plaintext dm'));
+      setAddMessage(message('b', 'secret', { e2ee: 'ok' }));
+
+      partialize()(useChannelsStore.getState());
+
+      expect(getMessages('bob')).toHaveLength(2);
+    });
+
+    it('should still strip the transient typing list', () => {
+      setTyping('bob', 'someone', 'active');
+
+      const persisted = partialize()(useChannelsStore.getState());
+
+      expect(persisted.openChannels[0]?.typing).toEqual([]);
+    });
+
+    it('should reuse the channel object when there is nothing to strip', () => {
+      setAddMessage(message('a', 'plaintext dm'));
+      const before = useChannelsStore.getState().openChannels[0];
+
+      const persisted = partialize()(useChannelsStore.getState());
+
+      // partialize runs on every mutation, so the untouched case must not allocate
+      expect(persisted.openChannels[0]).toBe(before);
+    });
+  });
+
+  describe('leaving a network and coming back', () => {
+    const WRITE_DEBOUNCE_MS = 2000;
+
+    const savedWindows = (...names: string[]): string =>
+      JSON.stringify({
+        version: 3,
+        state: {
+          openChannels: names.map((name) => ({ ...savedChannel(name), messages: [createMessageAt(`${name}-1`, 'saved', name, '2026-01-01T00:00:00.000Z')] })),
+          openChannelsShortList: names.map(savedChannel),
+        },
+      });
+
+    const savedChannel = (name: string): ChannelExtended => ({
+      name,
+      category: ChannelCategory.channel,
+      unReadMessages: 0,
+      hasMention: false,
+      topic: '',
+      topicSetBy: '',
+      topicSetTime: 0,
+      messages: [],
+      typing: [],
+    }) as unknown as ChannelExtended;
+
+    const lastWrittenNames = (): string[] => {
+      const written = vi.mocked(idbSet).mock.lastCall?.[1] as string;
+      return (JSON.parse(written) as { state: { openChannels: { name: string }[] } }).state.openChannels.map((ch) => ch.name);
+    };
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      vi.mocked(idbGet).mockResolvedValue(savedWindows('#saved'));
+      await useChannelsStore.persist.rehydrate();
+      vi.mocked(idbSet).mockClear();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should keep the saved windows when the store is cleared on leaving', async () => {
+      setAddChannel('#joined', ChannelCategory.channel);
+
+      setChannelsClearAll();
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(idbSet)).toHaveBeenCalledOnce();
+      expect(lastWrittenNames()).toEqual(['#saved', '#joined']);
+    });
+
+    it('should bring the saved windows back beside the live ones on the next connection', async () => {
+      setChannelsClearAll();
+      setAddChannel('Status', ChannelCategory.status);
+
+      await loadSavedChannels();
+
+      expect(useChannelsStore.getState().openChannels.map((ch) => ch.name)).toEqual(['#saved', 'Status']);
+      expect(getMessages('#saved').map((message) => message.message)).toEqual(['saved']);
+    });
+
+    it('should not read the saved windows again while they are loaded', async () => {
+      vi.mocked(idbGet).mockClear();
+
+      await loadSavedChannels();
+
+      expect(vi.mocked(idbGet)).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard } from '../helpers';
+import { connectViaWizard, openProfileSettings } from '../helpers';
 
 let bot: IrcClient;
 let sharedPage: Page;
@@ -33,8 +33,7 @@ test.describe('User scripts', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('creates and enables a script via settings', async () => {
-    await sharedPage.locator('[data-avatar-button]').click();
-    await sharedPage.getByRole('menuitem', { name: 'Profile Settings' }).click();
+    await openProfileSettings(sharedPage, 'scripts');
     await expect(sharedPage.getByRole('dialog')).toBeVisible();
 
     await sharedPage.getByTestId('script-new').click();
@@ -94,8 +93,7 @@ test.describe('User scripts', () => {
   });
 
   test('disabled script stops filtering', async () => {
-    await sharedPage.locator('[data-avatar-button]').click();
-    await sharedPage.getByRole('menuitem', { name: 'Profile Settings' }).click();
+    await openProfileSettings(sharedPage, 'scripts');
     await sharedPage.getByTestId('script-toggle').click();
     await expect(sharedPage.getByTestId('script-toggle')).not.toBeChecked();
     await sharedPage.keyboard.press('Escape');

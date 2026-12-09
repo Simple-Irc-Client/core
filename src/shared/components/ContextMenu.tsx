@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,18 +10,21 @@ import {
   DropdownMenuSubTrigger,
 } from '@shared/components/ui/dropdown-menu';
 import { useContextMenu } from '@/providers/ContextMenuContext';
+import { useUsersDrawer } from '@/providers/DrawersContext';
 import { setAddChannel, setClearMessages, useChannelsStore } from '@features/channels/store/channels';
 import { ChannelCategory } from '@shared/types';
-import { getCurrentChannelCategory, getCurrentChannelName, getCurrentNick, getCurrentUserFlags, getMonitorLimit, getSilenceLimit, getWatchLimit, setCurrentChannelName } from '@features/settings/store/settings';
-import { ircSendRawMessage } from '@/network/irc/network';
+import { getAutoOfferEncryption, getCurrentChannelCategory, getCurrentChannelName, getCurrentNick, getCurrentUserFlags, getMonitorLimit, getWatchLimit, isSameName, setCurrentChannelName } from '@features/settings/store/settings';
+import { ircSendUserCommand } from '@/network/irc/network';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, Ban, Copy, ExternalLink, EyeOff, LogIn, MessageSquare, Search, Send, Shield, Trash2, UserMinus, UserPlus, UserX } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Copy, Eye, ExternalLink, EyeOff, LogIn, MessageSquare, Search, Send, Shield, Trash2, UserMinus, UserPlus, UserX } from 'lucide-react';
 import { getCurrentUserChannelModes, getUser } from '@features/users/store/users';
 import { addFriend, isFriend, removeFriend } from '@features/friends/friends';
+import { addIgnore, isIgnoredMask, nickIgnoreMask, removeIgnore } from '@features/ignore/ignore';
+import { subscribeDmPresence } from '@features/dmPresence/dmPresence';
+import { offerEncryption } from '@features/e2ee/session';
 import { isSafeUrl } from '@shared/lib/utils';
 import { clipboard, openExternal } from '@/runtime/desktop';
 
-// Helper to determine what mode hierarchy level a flag represents
 const getModeLevel = (flag: string): number => {
   const hierarchy: Record<string, number> = {
     'q': 5, // Owner
@@ -32,26 +36,21 @@ const getModeLevel = (flag: string): number => {
   return hierarchy[flag] ?? 0;
 };
 
-// Helper to determine what actions current user can perform
 const getOperatorPermissions = (currentUserModes: string[], targetUserModes: string[]) => {
   const currentLevel = Math.max(...currentUserModes.map(getModeLevel), 0);
-  const targetLevel = Math.max(...targetUserModes.map(getModeLevel), 0);
 
   const canPromote = (toFlag: string): boolean => {
     const toLevel = getModeLevel(toFlag);
-    // Can promote to levels below current user's level
     return currentLevel > toLevel && !targetUserModes.includes(toFlag);
   };
 
   const canDemote = (fromFlag: string): boolean => {
     const fromLevel = getModeLevel(fromFlag);
-    // Can demote from levels below current user's level
     return currentLevel > fromLevel && targetUserModes.includes(fromFlag);
   };
 
   return {
     currentLevel,
-    targetLevel,
     canKick: currentLevel >= 2, // h or higher can kick
     canBan: currentLevel >= 3,  // o or higher can ban
     canPromoteToVoice: canPromote('v'),
@@ -67,11 +66,10 @@ const getOperatorPermissions = (currentUserModes: string[], targetUserModes: str
   };
 };
 
-// Helper to calculate context menu position clamped within viewport bounds
 export const getMenuPosition = (
   source: HTMLElement | { x: number; y: number },
-  menuWidth = 200,
-  menuHeight = 200,
+  menuWidth: number,
+  menuHeight: number,
 ): { left: number; top: number } => {
   const viewportWidth = globalThis.innerWidth;
   const viewportHeight = globalThis.innerHeight;
@@ -96,29 +94,75 @@ export const getMenuPosition = (
   };
 };
 
+// While the modal menu is open Radix sets `pointer-events: none` on body, so a press on the element targets <html>: hit-test by position too
+const isOnElement = (element: HTMLElement, event: PointerEvent): boolean =>
+  (event.target instanceof Node && element.contains(event.target)) ||
+  Array.from(element.getClientRects()).some(
+    (rect) => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
+  );
+
+/** How far from where a menu was opened a press still counts as the same spot */
+const SAME_SPOT_PX = 4;
+
+/**
+ * The press that opened the menu, not a dismiss: a right-click's trailing events or a double-click's second press.
+ * A menu opened on an element takes them on that element; one opened at a point, such as on the chat log, only there.
+ */
+const isOpeningPress = (source: HTMLElement | { x: number; y: number }, event: PointerEvent): boolean =>
+  source instanceof HTMLElement
+    ? isOnElement(source, event)
+    : Math.abs(event.clientX - source.x) <= SAME_SPOT_PX && Math.abs(event.clientY - source.y) <= SAME_SPOT_PX;
+
 const PositionedMenuContent = ({
   source,
-  menuWidth,
-  menuHeight,
   children,
 }: {
   source: HTMLElement | { x: number; y: number } | null;
-  menuWidth?: number;
-  menuHeight?: number;
   children: React.ReactNode;
 }) => {
-  const position = source ? getMenuPosition(source, menuWidth, menuHeight) : null;
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const observerRef = useRef<ResizeObserver | null>(null);
+
+  // Item count, font and theme decide the menu size, so position from the rendered box
+  const contentRef = useCallback((el: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    if (!el) {
+      return;
+    }
+    const measure = (): void => {
+      setSize((prev) =>
+        prev.width === el.offsetWidth && prev.height === el.offsetHeight
+          ? prev
+          : { width: el.offsetWidth, height: el.offsetHeight },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      observerRef.current = new ResizeObserver(measure);
+      observerRef.current.observe(el);
+    }
+  }, []);
+
+  const position = source ? getMenuPosition(source, size.width, size.height) : null;
   return (
     <DropdownMenuContent
+      ref={contentRef}
       style={
         position
           ? {
               position: 'fixed',
               left: `${position.left}px`,
               top: `${position.top}px`,
+              maxHeight: `${globalThis.innerHeight}px`,
             }
           : undefined
       }
+      onPointerDownOutside={(event) => {
+        if (source && isOpeningPress(source, event.detail.originalEvent)) {
+          event.preventDefault();
+        }
+      }}
     >
       {children}
     </DropdownMenuContent>
@@ -129,17 +173,18 @@ export const ContextMenu = () => {
   const { t } = useTranslation();
   const { contextMenuOpen, handleContextMenuClose, contextMenuAnchorElement, contextMenuCategory, contextMenuItem, contextMenuPosition } = useContextMenu();
   const openChannels = useChannelsStore((state) => state.openChannelsShortList);
+  const { isUsersDrawerOpen, toggleUsersDrawer } = useUsersDrawer();
 
   if (contextMenuCategory === 'channel' && contextMenuItem !== undefined) {
     const handleJoin = (): void => {
-      ircSendRawMessage(`JOIN ${contextMenuItem}`);
+      ircSendUserCommand(`JOIN ${contextMenuItem}`);
       handleContextMenuClose();
     };
 
     return (
       <DropdownMenu open={contextMenuOpen} onOpenChange={(open) => !open && handleContextMenuClose()}>
-        <PositionedMenuContent source={contextMenuAnchorElement} menuHeight={80}>
-          <DropdownMenuLabel>{contextMenuItem ?? ''}</DropdownMenuLabel>
+        <PositionedMenuContent source={contextMenuAnchorElement}>
+          <DropdownMenuLabel>{contextMenuItem}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleJoin}>
             <LogIn className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -153,12 +198,20 @@ export const ContextMenu = () => {
   if (contextMenuCategory === 'user' && contextMenuItem !== undefined) {
     const handlePriv = (): void => {
       setAddChannel(contextMenuItem, ChannelCategory.priv);
+      subscribeDmPresence(contextMenuItem);
       setCurrentChannelName(contextMenuItem, ChannelCategory.priv);
+      if (getAutoOfferEncryption()) {
+        void offerEncryption(contextMenuItem);
+      }
+      // Otherwise the new conversation stays hidden behind the drawer
+      if (isUsersDrawerOpen && globalThis.matchMedia?.('(max-width: 1023px)').matches) {
+        toggleUsersDrawer();
+      }
       handleContextMenuClose();
     };
 
     const handleWhois = (): void => {
-      ircSendRawMessage(`WHOIS ${contextMenuItem}`);
+      ircSendUserCommand(`WHOIS ${contextMenuItem}`);
       handleContextMenuClose();
     };
 
@@ -181,17 +234,18 @@ export const ContextMenu = () => {
     };
 
     const handleIgnore = (): void => {
-      const user = getUser(contextMenuItem);
-      if (user !== undefined) {
-        const hostmask = `${user.nick}!${user.ident}@${user.hostname}`;
-        ircSendRawMessage(`SILENCE +${hostmask}`);
-      }
+      addIgnore(nickIgnoreMask(contextMenuItem));
+      handleContextMenuClose();
+    };
+
+    const handleUnignore = (): void => {
+      removeIgnore(nickIgnoreMask(contextMenuItem));
       handleContextMenuClose();
     };
 
     const handleKick = (): void => {
       const channelName = getCurrentChannelName();
-      ircSendRawMessage(`KICK ${channelName} ${contextMenuItem} :${t('kernel.kick.defaultReason')}`);
+      ircSendUserCommand(`KICK ${channelName} ${contextMenuItem} :${t('kernel.kick.defaultReason')}`);
       handleContextMenuClose();
     };
 
@@ -200,7 +254,7 @@ export const ContextMenu = () => {
       const user = getUser(contextMenuItem);
       if (user !== undefined) {
         const hostmask = `*!*@${user.hostname}`;
-        ircSendRawMessage(`MODE ${channelName} +b ${hostmask}`);
+        ircSendUserCommand(`MODE ${channelName} +b ${hostmask}`);
       }
       handleContextMenuClose();
     };
@@ -210,43 +264,40 @@ export const ContextMenu = () => {
       const user = getUser(contextMenuItem);
       if (user !== undefined) {
         const hostmask = `*!*@${user.hostname}`;
-        ircSendRawMessage(`MODE ${channelName} +b ${hostmask}`);
-        ircSendRawMessage(`KICK ${channelName} ${contextMenuItem} :${t('kernel.kick.defaultReason')}`);
+        ircSendUserCommand(`MODE ${channelName} +b ${hostmask}`);
+        ircSendUserCommand(`KICK ${channelName} ${contextMenuItem} :${t('kernel.kick.defaultReason')}`);
       }
       handleContextMenuClose();
     };
 
     const handleModeChange = (mode: string, add: boolean): void => {
       const channelName = getCurrentChannelName();
-      ircSendRawMessage(`MODE ${channelName} ${add ? '+' : '-'}${mode} ${contextMenuItem}`);
+      ircSendUserCommand(`MODE ${channelName} ${add ? '+' : '-'}${mode} ${contextMenuItem}`);
       handleContextMenuClose();
     };
 
     const handleInvite = (channelName: string): void => {
-      ircSendRawMessage(`INVITE ${contextMenuItem} ${channelName}`);
+      ircSendUserCommand(`INVITE ${contextMenuItem} ${channelName}`);
       handleContextMenuClose();
     };
 
     const channelName = getCurrentChannelName();
 
-    // Get channels the current user is in (excluding privs, status, debug)
     const userChannels = openChannels.filter((ch) => ch.category === ChannelCategory.channel).filter((channel) => channel.name !== channelName);
 
-    // Check global user registration and feature availability
     const currentNick = getCurrentNick();
     const isCurrentUser = contextMenuItem === currentNick;
     const currentUserFlags = getCurrentUserFlags();
     const isRegistered = currentUserFlags.includes('r');
     const watchLimit = getWatchLimit();
     const monitorLimit = getMonitorLimit();
-    const silenceLimit = getSilenceLimit();
     const isFriendAlready = isFriend(contextMenuItem);
     const canAddFriend = !isCurrentUser && !isFriendAlready && isRegistered && (watchLimit > 0 || monitorLimit > 0);
-    const canIgnore = !isCurrentUser && isRegistered && silenceLimit > 0;
+    const isIgnored = isIgnoredMask(nickIgnoreMask(contextMenuItem));
 
-    // Check channel-specific operator permissions
     const channelCategory = getCurrentChannelCategory();
     const isInChannel = channelCategory === ChannelCategory.channel;
+    const isAlreadyInThisDm = channelCategory === ChannelCategory.priv && isSameName(channelName, contextMenuItem);
     const currentUserChannelModes = isInChannel ? getCurrentUserChannelModes(channelName) : [];
     const targetUser = getUser(contextMenuItem);
     const targetUserChannelModes = isInChannel && targetUser ? (targetUser.channels.find(ch => ch.name === channelName)?.flags ?? []) : [];
@@ -257,8 +308,8 @@ export const ContextMenu = () => {
 
     return (
       <DropdownMenu open={contextMenuOpen} onOpenChange={(open) => !open && handleContextMenuClose()}>
-        <PositionedMenuContent source={contextMenuAnchorElement} menuHeight={300}>
-          <DropdownMenuLabel>{contextMenuItem ?? ''}</DropdownMenuLabel>
+        <PositionedMenuContent source={contextMenuAnchorElement}>
+          <DropdownMenuLabel>{contextMenuItem}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           {userHomepage && (
             <DropdownMenuItem onClick={handleVisitHomepage} title={userHomepage}>
@@ -266,7 +317,7 @@ export const ContextMenu = () => {
               {t('contextmenu.user.homepage')}
             </DropdownMenuItem>
           )}
-          {!isCurrentUser && (
+          {!isCurrentUser && !isAlreadyInThisDm && (
             <DropdownMenuItem onClick={handlePriv}>
               <MessageSquare className="mr-2 h-4 w-4" aria-hidden="true" />
               {t('contextmenu.user.priv')}
@@ -288,10 +339,16 @@ export const ContextMenu = () => {
               {t('contextmenu.user.removefriend')}
             </DropdownMenuItem>
           )}
-          {canIgnore && (
+          {!isCurrentUser && !isIgnored && (
             <DropdownMenuItem onClick={handleIgnore}>
               <EyeOff className="mr-2 h-4 w-4" aria-hidden="true" />
               {t('contextmenu.user.ignore')}
+            </DropdownMenuItem>
+          )}
+          {!isCurrentUser && isIgnored && (
+            <DropdownMenuItem onClick={handleUnignore}>
+              <Eye className="mr-2 h-4 w-4" aria-hidden="true" />
+              {t('contextmenu.user.unignore')}
             </DropdownMenuItem>
           )}
           {!isCurrentUser && userChannels.length > 0 && (
@@ -319,7 +376,6 @@ export const ContextMenu = () => {
                   {t('contextmenu.user.operator.title')}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
-                  {/* Promotion options */}
                   {(permissions.canPromoteToVoice || permissions.canPromoteToHalfOp || permissions.canPromoteToOp || permissions.canPromoteToAdmin || permissions.canPromoteToOwner) && (
                     <>
                       {permissions.canPromoteToVoice && (
@@ -356,7 +412,6 @@ export const ContextMenu = () => {
                     </>
                   )}
 
-                  {/* Demotion options */}
                   {(permissions.canDemoteFromVoice || permissions.canDemoteFromHalfOp || permissions.canDemoteFromOp || permissions.canDemoteFromAdmin || permissions.canDemoteFromOwner) && (
                     <>
                       {permissions.canDemoteFromOwner && (
@@ -393,7 +448,6 @@ export const ContextMenu = () => {
                     </>
                   )}
 
-                  {/* Kick/Ban options */}
                   {permissions.canKick && !isCurrentUser && (
                     <DropdownMenuItem onClick={handleKick}>
                       <UserMinus className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -437,7 +491,7 @@ export const ContextMenu = () => {
 
     return (
       <DropdownMenu open={contextMenuOpen} onOpenChange={(open) => !open && handleContextMenuClose()}>
-        <PositionedMenuContent source={contextMenuPosition} menuWidth={340}>
+        <PositionedMenuContent source={contextMenuPosition}>
           <DropdownMenuLabel className="max-w-80 truncate select-none">{truncated}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleOpenUrl}>
@@ -481,7 +535,7 @@ export const ContextMenu = () => {
 
     return (
       <DropdownMenu open={contextMenuOpen} onOpenChange={(open) => !open && handleContextMenuClose()}>
-        <PositionedMenuContent source={contextMenuPosition} menuWidth={280}>
+        <PositionedMenuContent source={contextMenuPosition}>
           <DropdownMenuLabel className="max-w-64 truncate select-none">{truncated}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleCopy}>

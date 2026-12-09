@@ -1,516 +1,145 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getCurrentNick, useSettingsStore, resetAndGoToStart, changeServer, toggleDarkMode } from '@features/settings/store/settings';
-import { ChannelCategory, type ChannelList, MessageCategory, type User } from '@shared/types';
-import { ircSendRawMessage, ircReconnect } from '@/network/irc/network';
-import { isCapabilityEnabled } from '@/network/irc/capabilities';
-import { Send, Smile, User as UserIcon, MessageSquare, Moon, Sun, LogIn, LogOut, ArrowLeftRight } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
-import { channelCommands, generalCommands, parseMessageToCommand } from '@/network/irc/command';
+import { useSettingsStore } from '@features/settings/store/settings';
+import { ChannelCategory } from '@shared/types';
+import { Send } from 'lucide-react';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
-import { setAddMessage } from '@features/channels/store/channels';
-import { setDraft, getDraft } from '@features/chat/store/drafts';
-import { getUser, useUsersStore } from '@features/users/store/users';
-import { MessageColor } from '@/config/theme';
-import { v4 as uuidv4 } from 'uuid';
-import { getChannelListSortedByAZ } from '@features/channels/store/channelList';
 import { Button } from '@shared/components/ui/button';
-import { Input } from '@shared/components/ui/input';
-import type { EmojiClickData } from 'emoji-picker-react';
-
-const EmojiPicker = lazy(() => import('emoji-picker-react'));
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@shared/components/ui/dropdown-menu';
-import { useAwayMessagesStore } from '@features/channels/store/awayMessages';
-import ProfileSettings from '@features/settings/components/ProfileSettings';
-import AwayMessages from '@features/channels/components/AwayMessages';
+import { Textarea } from '@shared/components/ui/textarea';
 import ColorPicker from './ColorPicker';
 import StylePicker from './StylePicker';
-import { IRC_FORMAT } from '@/shared/lib/ircFormatting';
-import type { FontFormatting } from '@features/settings/store/settings';
-import { subscribeScriptCommands, getScriptCommandNames } from '@features/scripts/runtime/commandRegistry';
+import UserMenu from './UserMenu';
+import EmojiPickerButton from './EmojiPickerButton';
+import { useCanSendPlaintext } from '@features/chat/useCanSendPlaintext';
+import { useAutoAway } from '@features/chat/useAutoAway';
+import { useAutocomplete } from '@features/chat/useAutocomplete';
+import { useChannelDraft } from '@features/chat/useChannelDraft';
+import { useInputHistory } from '@features/chat/useInputHistory';
+import { useSendMessage } from '@features/chat/useSendMessage';
+import { useTypingNotifications } from '@features/chat/useTypingNotifications';
+import ReplyBar from '@features/replies/components/ReplyBar';
+import { clearReplyTo, useReplyToStore } from '@features/replies/store/replyTo';
 
 const Toolbar = () => {
   const { t } = useTranslation();
 
   const currentChannelName: string = useSettingsStore((state) => state.currentChannelName);
   const currentChannelCategory: ChannelCategory = useSettingsStore((state) => state.currentChannelCategory);
-  const nick: string = useSettingsStore((state) => state.nick);
-  const currentUserAvatar: string | undefined = useSettingsStore((state) => state.currentUserAvatar);
-  const currentUserFlags: string[] = useSettingsStore((state) => state.currentUserFlags);
-  const isAway = currentUserFlags.includes('away');
-  const isAutoAway: boolean = useSettingsStore((state) => state.isAutoAway);
   const isConnected: boolean = useSettingsStore((state) => state.isConnected);
-  const isConnecting: boolean = useSettingsStore((state) => state.isConnecting);
-  const fontFormatting = useSettingsStore((state) => state.fontFormatting);
-  const isDarkMode = useSettingsStore((state) => state.isDarkMode);
+  // An encrypted conversation sends no plaintext reference to the message
+  const canSendPlaintext = useCanSendPlaintext(currentChannelName);
+  const storedReplyTo = useReplyToStore((state) => state.replies[currentChannelName]);
+  const replyTo = canSendPlaintext ? storedReplyTo : undefined;
 
-  const awayMessages = useAwayMessagesStore((state) => state.messages);
-  const awayMessagesCount = awayMessages.length;
+  // Status and Debug take no chat messages or typing notifications
+  const isSystemChannel = [STATUS_CHANNEL, DEBUG_CHANNEL].includes(currentChannelName);
 
   const [message, setMessage] = useState('');
-  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [stylePickerOpen, setStylePickerOpen] = useState(false);
-  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
-  const [awayDialogOpen, setAwayDialogOpen] = useState(false);
-  const autocompleteMessage = useRef('');
-  const autocompleteIndex = useRef(-1);
-  const autocompleteInput = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const typingStatus = useRef<'active' | 'paused' | 'done' | undefined>(undefined);
+  const autoAway = useAutoAway();
+  const autocomplete = useAutocomplete(currentChannelName, currentChannelCategory, setMessage);
+  const draft = useChannelDraft(currentChannelName, message, setMessage);
+  const history = useInputHistory(message, setMessage, currentChannelName);
+  const typing = useTypingNotifications(currentChannelName, isSystemChannel);
+  const sendMessage = useSendMessage(currentChannelName, isSystemChannel, replyTo);
 
-  const messageHistory = useRef<string[]>([]);
-  const historyIndex = useRef(-1);
-  const currentInputBeforeHistory = useRef('');
-  const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previousChannelRef = useRef<string>(currentChannelName);
-
-  const AUTO_AWAY_TIMEOUT = 15 * 60 * 1000; // 15 minutes in milliseconds
-
-  // Apply IRC formatting codes to message based on current settings
-  const applyFormatting = (text: string, formatting: FontFormatting): string => {
-    let prefix = '';
-    let suffix = '';
-
-    if (formatting.bold) {
-      prefix += IRC_FORMAT.BOLD;
-      suffix = IRC_FORMAT.BOLD + suffix;
+  // Grows with its lines up to its max height
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (input !== null) {
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
     }
-    if (formatting.italic) {
-      prefix += IRC_FORMAT.ITALIC;
-      suffix = IRC_FORMAT.ITALIC + suffix;
-    }
-    if (formatting.underline) {
-      prefix += IRC_FORMAT.UNDERLINE;
-      suffix = IRC_FORMAT.UNDERLINE + suffix;
-    }
-    if (formatting.colorCode !== null) {
-      // Use two-digit format for color codes
-      const colorStr = formatting.colorCode.toString().padStart(2, '0');
-      prefix += IRC_FORMAT.COLOR + colorStr;
-      suffix = IRC_FORMAT.COLOR + suffix;
-    }
+  }, [message]);
 
-    return prefix + text + suffix;
-  };
-
-  const scriptCommands = useSyncExternalStore(subscribeScriptCommands, getScriptCommandNames);
-
-  const commands = useMemo(() => {
-    const commandsNotSorted = currentChannelCategory === ChannelCategory.channel || currentChannelCategory === ChannelCategory.priv ? generalCommands.concat(channelCommands) : generalCommands;
-    return commandsNotSorted.concat(scriptCommands).sort((a, b) => {
-      const A = a.toLowerCase();
-      const B = b.toLowerCase();
-      return A < B ? -1 : A > B ? 1 : 0;
-    });
-  }, [currentChannelCategory, scriptCommands]);
-
-  const channels = useMemo(() => getChannelListSortedByAZ(), []);
-
-  const allUsers = useUsersStore((state) => state.users);
-  const users = useMemo(
-    () =>
-      allUsers
-        .filter((user: User) => user.channels.some((channel) => channel.name === currentChannelName))
-        .sort((a: User, b: User) => {
-          const A = a.nick.toLowerCase();
-          const B = b.nick.toLowerCase();
-          return A < B ? -1 : A > B ? 1 : 0;
-        }),
-    [allUsers, currentChannelName]
-  );
-
-  // Reset inactivity timer - called when user sends a message
-  const resetInactivityTimer = (): void => {
-    // Clear existing timer
-    if (inactivityTimerRef.current) {
-      clearTimeout(inactivityTimerRef.current);
-    }
-
-    // Don't start timer if already manually away (not auto-away)
-    if (isAway && !isAutoAway) {
-      return;
-    }
-
-    // Start new timer
-    inactivityTimerRef.current = setTimeout(() => {
-      const state = useSettingsStore.getState();
-      // Only set away if connected and not already away
-      if (state.isConnected && !state.currentUserFlags.includes('away')) {
-        ircSendRawMessage(`AWAY :${t('currentUser.autoAway')}`);
-        state.setIsAutoAway(true);
-      }
-    }, AUTO_AWAY_TIMEOUT);
-  };
-
-  // Initialize and cleanup the inactivity timer
   useEffect(() => {
-    resetInactivityTimer();
-
-    return () => {
-      if (inactivityTimerRef.current) {
-        clearTimeout(inactivityTimerRef.current);
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Save draft when switching channels and restore draft for new channel
-  useEffect(() => {
-    const previousChannel = previousChannelRef.current;
-
-    if (previousChannel !== currentChannelName) {
-      // Save current message as draft for the previous channel
-      setDraft(previousChannel, message);
-
-      // Restore draft for the new channel
-      const draft = getDraft(currentChannelName);
-      setMessage(draft);
-
-      // Reset history navigation when switching channels
-      historyIndex.current = -1;
-      currentInputBeforeHistory.current = '';
-
-      // Update ref to current channel
-      previousChannelRef.current = currentChannelName;
+    if (replyTo !== undefined) {
+      inputRef.current?.focus();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentChannelName]);
+  }, [replyTo]);
 
-  const handleEmojiClick = (emojiData: EmojiClickData): void => {
-    setMessage((prev) => prev + emojiData.emoji);
-    setEmojiPickerOpen(false);
-    autocompleteInput.current?.focus();
-  };
-
-  const handleChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+  const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>): void => {
     setMessage(event.target.value);
-
-    if ([STATUS_CHANNEL, DEBUG_CHANNEL].includes(currentChannelName)) {
-      return;
-    }
-
-    if (event.target.value.length === 0 && typingStatus.current === 'active') {
-      typingStatus.current = 'done';
-      ircSendRawMessage(`@+draft/typing=${typingStatus.current};+typing=${typingStatus.current} TAGMSG ${currentChannelName}`);
-    } else if (event.target.value.length > 0 && typingStatus.current !== 'active') {
-      typingStatus.current = 'active';
-      ircSendRawMessage(`@+draft/typing=${typingStatus.current};+typing=${typingStatus.current} TAGMSG ${currentChannelName}`);
-    }
+    typing.noteInput(event.target.value);
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
 
-    if (message.length === 0) {
+    if (message.replaceAll('\n', '').length === 0 || sendMessage(message) === 'blocked') {
       return;
     }
 
-    let payload = '';
-    if (message.startsWith('/')) {
-      // Commands are sent without formatting
-      payload = parseMessageToCommand(currentChannelName, message);
-    } else {
-      if (![STATUS_CHANNEL, DEBUG_CHANNEL].includes(currentChannelName)) {
-        const nick = getCurrentNick();
-
-        // Check if any formatting is applied
-        const hasFormatting =
-          fontFormatting.bold ||
-          fontFormatting.italic ||
-          fontFormatting.underline ||
-          fontFormatting.colorCode !== null;
-
-        // Apply formatting to the message for sending
-        const formattedMessage = hasFormatting ? applyFormatting(message, fontFormatting) : message;
-
-        // Only add message locally if echo-message capability is NOT enabled
-        // When echo-message is enabled, the server will echo the message back and we'll add it then
-        if (!isCapabilityEnabled('echo-message')) {
-          setAddMessage({
-            id: uuidv4(),
-            message: formattedMessage,
-            nick: getUser(nick) ?? nick,
-            target: currentChannelName,
-            time: new Date().toISOString(),
-            category: MessageCategory.default,
-            color: MessageColor.default,
-          });
-        }
-
-        payload = `PRIVMSG ${currentChannelName} :${formattedMessage}`;
-      }
-    }
-    ircSendRawMessage(payload);
-
-    if (![STATUS_CHANNEL, DEBUG_CHANNEL].includes(currentChannelName)) {
-      typingStatus.current = 'done';
-      ircSendRawMessage(`@+draft/typing=${typingStatus.current};+typing=${typingStatus.current} TAGMSG ${currentChannelName}`);
-    }
-
-    // Add message to history (max 10 items)
-    messageHistory.current = [message, ...messageHistory.current].slice(0, 10);
-    historyIndex.current = -1;
-    currentInputBeforeHistory.current = '';
-
-    // If auto-away is active and connected, turn it off
-    if (isAutoAway && isConnected) {
-      ircSendRawMessage('AWAY');
-      useSettingsStore.getState().setIsAutoAway(false);
-    }
-
-    // Reset the inactivity timer
-    resetInactivityTimer();
-
-    // Clear draft for current channel since message was sent
-    setDraft(currentChannelName, '');
-
+    typing.noteSent();
+    history.remember(message);
+    autoAway.noteActivity();
+    draft.clearDraft();
     setMessage('');
   };
 
-  const handleKeyUp = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     switch (event.key) {
       case 'Tab':
+        event.preventDefault();
+        autocomplete.complete();
+        break;
+      case 'Enter':
+        // Shift+Enter starts a new line; Enter while composing confirms the IME's text
+        if (!event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }
+        autocomplete.restart();
+        break;
       case 'Up':
       case 'ArrowUp':
+        history.showOlder(event);
+        break;
       case 'Down':
       case 'ArrowDown':
-        return;
+        history.showNewer(event);
+        break;
+      case 'Escape':
+        if (replyTo !== undefined) {
+          event.preventDefault();
+          clearReplyTo(currentChannelName);
+        }
+        autocomplete.restart();
+        break;
       default:
-        autocompleteMessage.current = autocompleteInput.current?.value ?? '';
+        autocomplete.restart();
         break;
     }
   };
 
-  const autocompleteCommands = (word: string, commands: string[]): boolean => {
-    for (const [index, command] of commands.entries()) {
-      if (command.toLowerCase().startsWith(word) && index > autocompleteIndex.current) {
-        autocompleteIndex.current = index;
-
-        const newMessage = autocompleteMessage.current.split(' ');
-        newMessage.pop();
-        newMessage.push(command);
-        setMessage(newMessage.join(' ') + ' ');
-
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const autocompleteChannels = (word: string, channels: ChannelList[]): boolean => {
-    for (const [index, channel] of channels.entries()) {
-      if (channel.name.toLowerCase().startsWith(word) && index > autocompleteIndex.current) {
-        autocompleteIndex.current = index;
-
-        const newMessage = autocompleteMessage.current.split(' ');
-        newMessage.pop();
-        newMessage.push(channel.name);
-        setMessage(newMessage.join(' ') + ' ');
-
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const autocompleteUsers = (word: string, users: User[]): boolean => {
-    for (const [index, user] of users.entries()) {
-      if (user.nick.toLowerCase().startsWith(word) && index > autocompleteIndex.current) {
-        autocompleteIndex.current = index;
-
-        const newMessage = autocompleteMessage.current.split(' ');
-        newMessage.pop();
-        newMessage.push(user.nick);
-        setMessage(newMessage.join(' ') + ' ');
-
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
-    switch (event.key) {
-      case 'Tab': {
-        event.preventDefault();
-        const word = autocompleteMessage.current.split(' ').pop()?.toLowerCase();
-        if (word !== undefined && word?.length !== 0) {
-          if (word.startsWith('/')) {
-            // autocomplete commands
-            const done = autocompleteCommands(word, commands);
-            if (done) {
-              return;
-            }
-            autocompleteIndex.current = -1; // clear index if its last complete
-            autocompleteCommands(word, commands);
-          } else if (word.startsWith('#')) {
-            // autocomplete channel name
-            const done = autocompleteChannels(word, channels);
-            if (done) {
-              return;
-            }
-            autocompleteIndex.current = -1; // clear index if its last complete
-            autocompleteChannels(word, channels);
-          } else {
-            // autocomplete users
-            const done = autocompleteUsers(word, users);
-            if (done) {
-              return;
-            }
-            autocompleteIndex.current = -1; // clear index if its last complete
-            autocompleteUsers(word, users);
-          }
-        }
-        break;
-      }
-      case 'Up':
-      case 'ArrowUp': {
-        event.preventDefault();
-        if (messageHistory.current.length === 0) {
-          return;
-        }
-        // Save current input when starting to browse history
-        if (historyIndex.current === -1) {
-          currentInputBeforeHistory.current = message;
-        }
-        // Move up in history (older messages)
-        if (historyIndex.current < messageHistory.current.length - 1) {
-          historyIndex.current += 1;
-          const historyMessage = messageHistory.current[historyIndex.current];
-          if (historyMessage !== undefined) {
-            setMessage(historyMessage);
-          }
-        }
-        break;
-      }
-      case 'Down':
-      case 'ArrowDown': {
-        event.preventDefault();
-        if (historyIndex.current === -1) {
-          return;
-        }
-        // Move down in history (newer messages)
-        historyIndex.current -= 1;
-        if (historyIndex.current === -1) {
-          // Restore original input
-          setMessage(currentInputBeforeHistory.current);
-        } else {
-          const historyMessage = messageHistory.current[historyIndex.current];
-          if (historyMessage !== undefined) {
-            setMessage(historyMessage);
-          }
-        }
-        break;
-      }
-      default:
-        autocompleteIndex.current = -1;
-        break;
-    }
-  };
+  const inputLabel = `${t(currentChannelCategory === ChannelCategory.priv ? 'main.toolbar.writeDm' : 'main.toolbar.write')} ${currentChannelName}`;
 
   return (
     <>
-      <form className="flex items-center pt-1 pb-safe-2 pl-safe-4 pr-safe-4" onSubmit={handleSubmit}>
+      {replyTo !== undefined && <ReplyBar message={replyTo} onCancel={() => clearReplyTo(currentChannelName)} />}
+      <form className="flex items-end pt-1 pb-safe-2 pl-safe-4 pr-safe-4" onSubmit={handleSubmit}>
         {currentChannelName !== DEBUG_CHANNEL && (
           <>
-            {/* User Avatar with Dropdown Menu */}
-            <div className="relative mr-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    data-avatar-button
-                    aria-label={t('main.toolbar.userMenu')}
-                    className="flex h-10 w-10 shrink-0 overflow-hidden rounded-full hover:ring-2 hover:ring-ring/50 focus:outline-none focus:ring-2 focus:ring-ring"
-                  >
-                    {currentUserAvatar ? (
-                      <img
-                        src={currentUserAvatar}
-                        alt={nick}
-                        className="h-full w-full object-cover rounded-full"
-                      />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center rounded-full bg-muted">
-                        {nick.substring(0, 1).toUpperCase()}
-                      </span>
-                    )}
-                  </button>
-                </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem onClick={() => setProfileDialogOpen(true)}>
-                  <UserIcon className="mr-2 h-4 w-4" />
-                  {t('profileSettings.title')}
-                </DropdownMenuItem>
-                {awayMessagesCount > 0 && (
-                  <DropdownMenuItem onClick={() => setAwayDialogOpen(true)}>
-                    <MessageSquare className="mr-2 h-4 w-4" />
-                    {t('currentUser.awayMessages')}
-                    <span className="ml-auto bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">
-                      {awayMessagesCount}
-                    </span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={toggleDarkMode}>
-                  {isDarkMode ? (
-                    <Sun className="mr-2 h-4 w-4" />
-                  ) : (
-                    <Moon className="mr-2 h-4 w-4" />
-                  )}
-                  {isDarkMode ? t('currentUser.lightMode') : t('currentUser.darkMode')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {isConnected ? (
-                  <DropdownMenuItem onClick={resetAndGoToStart}>
-                    <LogOut className="mr-2 h-4 w-4" />
-                    {t('currentUser.disconnect')}
-                  </DropdownMenuItem>
-                ) : (
-                  <>
-                    <DropdownMenuItem onClick={() => ircReconnect()} disabled={isConnecting}>
-                      <LogIn className="mr-2 h-4 w-4" />
-                      {isConnecting ? t('currentUser.connecting') : t('currentUser.connect')}
-                    </DropdownMenuItem>
-                    {!isConnecting && (
-                      <DropdownMenuItem onClick={changeServer}>
-                        <ArrowLeftRight className="mr-2 h-4 w-4" />
-                        {t('currentUser.changeServer')}
-                      </DropdownMenuItem>
-                    )}
-                  </>
-                )}
-              </DropdownMenuContent>
-              </DropdownMenu>
-              {isAway && (
-                <span className="absolute -top-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full bg-yellow-500" aria-hidden="true">
-                  <Moon className="h-2.5 w-2.5 text-white" />
-                </span>
-              )}
-              {awayMessagesCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 px-1.5 items-center justify-center rounded-full bg-red-500 text-[10px] leading-none text-white font-medium" aria-label={t('main.toolbar.awayMessageCount', { count: awayMessagesCount })}>
-                  {awayMessagesCount > 99 ? '99+' : awayMessagesCount}
-                </span>
-              )}
-            </div>
+            <UserMenu />
 
             <div className="flex-1 relative">
-              <Input
+              <Textarea
                 id="message-input"
+                // A long window name would wrap the placeholder past the one line the empty input is tall
+                className="max-h-40 placeholder:truncate"
+                rows={1}
                 autoFocus
                 value={message}
-                placeholder={`${t('main.toolbar.write')} ${currentChannelName}`}
-                aria-label={`${t('main.toolbar.write')} ${currentChannelName}`}
+                placeholder={inputLabel}
+                aria-label={inputLabel}
                 onChange={handleChange}
-                onKeyUp={handleKeyUp}
+                onKeyUp={autocomplete.noteTyped}
                 onKeyDown={handleKeyDown}
                 autoComplete="off"
-                ref={autocompleteInput}
+                ref={inputRef}
                 disabled={!isConnected}
               />
             </div>
@@ -519,46 +148,12 @@ const Toolbar = () => {
                 <Send className="h-4 w-4" />
               </Button>
             )}
-            <Popover open={emojiPickerOpen} onOpenChange={(open) => {
-                if (open && globalThis.matchMedia('(pointer: coarse)').matches) {
-                  autocompleteInput.current?.blur();
-                }
-                setEmojiPickerOpen(open);
-              }}>
-              <PopoverTrigger asChild>
-                <Button type="button" aria-label={t('main.toolbar.emoticons')} variant="ghost" size="icon" disabled={!isConnected}>
-                  <Smile className="h-4 w-4" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="end" onOpenAutoFocus={(e) => {
-                  if (globalThis.matchMedia('(pointer: coarse)').matches) {
-                    e.preventDefault();
-                  }
-                }}>
-                <Suspense>
-                  <EmojiPicker onEmojiClick={handleEmojiClick} autoFocusSearch={!globalThis.matchMedia('(pointer: coarse)').matches} />
-                </Suspense>
-              </PopoverContent>
-            </Popover>
+            <EmojiPickerButton disabled={!isConnected} inputRef={inputRef} onPick={(emoji) => setMessage((typed) => typed + emoji)} />
             <ColorPicker open={colorPickerOpen} onOpenChange={setColorPickerOpen} disabled={!isConnected} />
             <StylePicker open={stylePickerOpen} onOpenChange={setStylePickerOpen} disabled={!isConnected} />
           </>
         )}
       </form>
-
-      {/* Profile Settings Dialog */}
-      <ProfileSettings
-        open={profileDialogOpen}
-        onOpenChange={setProfileDialogOpen}
-        currentNick={nick}
-      />
-
-      {/* Away Messages Dialog */}
-      <AwayMessages
-        open={awayDialogOpen}
-        onOpenChange={setAwayDialogOpen}
-      />
-
     </>
   );
 };

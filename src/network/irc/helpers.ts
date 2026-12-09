@@ -1,19 +1,11 @@
-import { defaultIRCPort, defaultMaxPermission } from '@/config/config';
+import { defaultIRCPort, defaultMaxPermission, defaultTlsIRCPort } from '@/config/config';
+import { splitHostPort } from './hostPort';
 import { type Server } from './servers';
 import { type UserMode, type Nick, type ParsedIrcRawMessage, type SingleServer, type ChannelMode } from '@shared/types';
 
-/**
- * Parse server string into SingleServer object
- * Supports formats:
- * - "host" (uses default port 6667, no TLS)
- * - "host:port" (no TLS)
- * - "+host" (TLS on default TLS port 6697)
- * - "+host:port" (TLS on specified port)
- * @param currentServer
- * @returns
- */
+/** "host", "host:port" or "[ipv6]:port", each optionally "+"-prefixed ("+" = TLS; default ports 6667 / 6697). */
 export const parseServer = (currentServer?: Server): SingleServer | undefined => {
-  if (currentServer === undefined || currentServer?.servers?.length === 0) {
+  if (currentServer === undefined || currentServer.servers?.length === 0) {
     return undefined;
   }
 
@@ -23,7 +15,6 @@ export const parseServer = (currentServer?: Server): SingleServer | undefined =>
     return undefined;
   }
 
-  // Check for TLS prefix (+)
   let tls = currentServer.tls ?? false;
   let serverString = firstServer;
   if (serverString.startsWith('+')) {
@@ -31,22 +22,16 @@ export const parseServer = (currentServer?: Server): SingleServer | undefined =>
     serverString = serverString.substring(1);
   }
 
-  let serverHost: string | undefined = serverString;
-  let serverPort: string | undefined = tls ? '6697' : `${defaultIRCPort}`;
+  const { host, port } = splitHostPort(serverString);
 
-  if (serverString.includes(':')) {
-    [serverHost, serverPort] = serverString.split(':', 2);
-  }
-
-  return { host: serverHost, port: Number.parseInt(serverPort || `${defaultIRCPort}`, 10), tls };
+  return { host, port: port ?? (tls ? defaultTlsIRCPort : defaultIRCPort), tls };
 };
 
-/**
- * Unescape an IRCv3 tag value per the message-tags spec.
- * https://ircv3.net/specs/extensions/message-tags.html
- *
- * Escape sequences: \: → ; | \s → space | \\ → \ | \r → CR | \n → LF
- */
+/** The reverse of unescapeTagValue, for tag values we send */
+export const escapeTagValue = (value: string): string =>
+  value.replace(/[\\; \r\n]/g, (character) => ({ '\\': '\\\\', ';': '\\:', ' ': '\\s', '\r': '\\r', '\n': '\\n' })[character] ?? character);
+
+/** https://ircv3.net/specs/extensions/message-tags.html: \: → ; | \s → space | \\ → \ | \r → CR | \n → LF */
 export const unescapeTagValue = (value: string): string => {
   let result = '';
   for (let i = 0; i < value.length; i++) {
@@ -68,18 +53,13 @@ export const unescapeTagValue = (value: string): string => {
   return result;
 };
 
-/**
- *
- * @param message
- * @returns
- */
 export const parseIrcRawMessage = (message: string): ParsedIrcRawMessage => {
-  const line: string[] = message?.trim()?.split(' ') ?? [];
+  const line: string[] = message.replace(/[\r\n]+$/, '').trimStart().split(' ');
 
   // @msgid=rPQvwimgWqGnqVcuVONIFJ;time=2023-02-01T23:08:26.026Z
   // @draft/bot;msgid=oZvJsXO82XJXWMsnlSFTD5;time=2023-02-01T22:54:54.532Z
   const tags: Record<string, string> = {};
-  if ((line?.[0] ?? '').startsWith('@')) {
+  if ((line[0] ?? '').startsWith('@')) {
     const tagsList = line.shift()?.substring(1).split(';') ?? [];
     for (const tag of tagsList) {
       if (!tag.includes('=')) {
@@ -94,29 +74,45 @@ export const parseIrcRawMessage = (message: string): ParsedIrcRawMessage => {
 
   // NickServ!NickServ@serwisy.pirc.pl
   let sender = '';
-  if ((line?.[0] ?? '').startsWith(':')) {
+  if ((line[0] ?? '').startsWith(':')) {
     sender = line.shift() ?? '';
-    if (sender?.startsWith(':')) {
+    if (sender.startsWith(':')) {
       sender = sender.substring(1);
     }
   }
 
   const command = line.shift() ?? '';
 
+  // The trailing parameter is kept as sent: its spaces are part of the text, which a multiline batch joins
+  if (!line.some((param) => param.startsWith(':'))) {
+    while (line.at(-1) === '') {
+      line.pop();
+    }
+  }
+
   return { tags, sender, command, line };
 };
 
-// Control characters (0x00-0x1F, 0x7F) that should never appear in nicks
+// What every server takes in a username; nicks allow more (`|`, `[`, `^`…), which servers reject or rewrite
+const USERNAME_UNSAFE_CHARACTERS = /[^0-9A-Za-z_.-]/g;
+// For a nick with none of those characters left, e.g. one written only in another script
+const FALLBACK_USERNAME = 'user';
+
+/** The username sent at registration: the nick without the characters a username can't have */
+export const toUsername = (nick: string): string => nick.replace(USERNAME_UNSAFE_CHARACTERS, '') || FALLBACK_USERNAME;
+
+const IRC_SERVICES = new Set(['nickserv', 'chanserv', 'memoserv', 'hostserv', 'botserv', 'operserv', 'global', 'saslserv']);
+
+/** The service's nick in a target that may name its server too: NickServ@services.dal.net is NickServ */
+export const toServiceNick = (target: string): string => target.split('@', 1)[0] ?? target;
+
+/** Messages to services may carry passwords, so the client never shows its own copies of them. */
+export const isIrcService = (target: string): boolean => IRC_SERVICES.has(toServiceNick(target).toLowerCase());
+
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/g;
 const MAX_NICK_PARSE_LENGTH = 100;
 
-/**
- * Parse nick and return ident, hostname and user modes
- * @param fullNick
- * @param userModes
- * @returns
- */
 export const parseNick = (fullNick: string, userModes: UserMode[]): Nick => {
   const flags: string[] = [];
   let nick = fullNick.substring(fullNick.startsWith(':') ? 1 : 0, fullNick.lastIndexOf('!') !== -1 ? fullNick.lastIndexOf('!') : fullNick.length);
@@ -128,7 +124,6 @@ export const parseNick = (fullNick: string, userModes: UserMode[]): Nick => {
     }
   }
 
-  // Sanitize: strip control characters and truncate
   nick = nick.replace(CONTROL_CHAR_RE, '').slice(0, MAX_NICK_PARSE_LENGTH);
   if (nick.length === 0) {
     nick = '*';
@@ -144,12 +139,6 @@ export const parseNick = (fullNick: string, userModes: UserMode[]): Nick => {
   return { nick, ident, hostname, flags };
 };
 
-/**
- * Parse channel name and return channel name without permissions
- * @param fullNick
- * @param userModes
- * @returns
- */
 export const parseChannel = (channel: string, userModes: UserMode[]): string => {
   for (const userMode of userModes) {
     if (channel.startsWith(userMode.symbol)) {
@@ -160,13 +149,7 @@ export const parseChannel = (channel: string, userModes: UserMode[]): string => 
   return channel;
 };
 
-/**
- * That func is returning maximum int number based on user flags
- * Based on that int number we'll be sorting users and user with higher mode (int) will be first on users list
- * @param flags
- * @param serverModes
- * @returns
- */
+/** Sort key for the user list: the user's highest mode wins. */
 export const calculateMaxPermission = (flags: string[], serverModes: UserMode[]): number => {
   let maxPermission = defaultMaxPermission;
   flags.forEach((flag: string) => {
@@ -182,16 +165,7 @@ export const calculateMaxPermission = (flags: string[], serverModes: UserMode[])
   return maxPermission;
 };
 
-/**
- * That function parse line modes from IRC server "(yqaohv)!~&@%+" and returns it as array:
- * [
- *   ["flag": "q", symbol: "~"],
- *   ["flag": "a", symbol: "&"],
- *   ["flag": "o", symbol: "@"],
- * ]
- * @param userPrefixes
- * @returns
- */
+/** "(qao)~&@" → [{ flag: 'q', symbol: '~' }, ...] */
 export const parseUserModes = (userPrefixes: string | undefined): UserMode[] => {
   const result: UserMode[] = [];
 
@@ -199,14 +173,14 @@ export const parseUserModes = (userPrefixes: string | undefined): UserMode[] => 
     return result;
   }
 
-  if (userPrefixes?.startsWith('(')) {
+  if (userPrefixes.startsWith('(')) {
     userPrefixes = userPrefixes.substring(1);
   }
 
   const [modes, symbols] = userPrefixes.split(')');
-  if (modes !== undefined && symbols !== undefined && modes?.length === symbols?.length) {
+  if (modes !== undefined && symbols !== undefined && modes.length === symbols.length) {
     for (let i = 0; i < modes.length; i++) {
-      if (modes?.[i] !== undefined && symbols?.[i] !== undefined) {
+      if (modes[i] !== undefined && symbols[i] !== undefined) {
         result.push({
           flag: modes[i] ?? '',
           symbol: symbols[i] ?? '',
@@ -219,34 +193,8 @@ export const parseUserModes = (userPrefixes: string | undefined): UserMode[] => 
 };
 
 /**
- * CHANMODES=A,B,C,D
-
-   The CHANMODES parameter is used to indicate the channel modes
-   available and the arguments they take.  There are four categories of
-   modes, defined as follows:
-   -  Type A: Modes that add or remove an address to or from a list.
-      These modes MUST always have a parameter when sent from the server
-      to a client.  A client MAY issue the mode without an argument to
-      obtain the current contents of the list.
-
-   -  Type B: Modes that change a setting on a channel.  These modes
-      MUST always have a parameter.
-
-   -  Type C: Modes that change a setting on a channel.  These modes
-      MUST have a parameter when being set, and MUST NOT have a
-      parameter when being unset.
-
-   -  Type D: Modes that change a setting on a channel.  These modes
-      MUST NOT have a parameter.
-
-   To allow for future extensions, a server MAY send additional types,
-   delimeted by the comma character (',').  The behaviour of any
-   additional types is undefined.
-
-   Example: beI,fkL,lH,cdimnprstzBCDGKMNOPQRSTVZ
-
- * @param modes 
- * @returns 
+ * CHANMODES=A,B,C,D (e.g. beI,fkL,lH,cdimnprstzBCDGKMNOPQRSTVZ). A: list modes; B: always a param;
+ * C: param only when set; D: never a param.
  */
 export const parseChannelModes = (modes: string | undefined): ChannelMode => {
   const result: ChannelMode = {

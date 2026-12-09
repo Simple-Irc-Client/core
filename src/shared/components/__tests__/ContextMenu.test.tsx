@@ -1,11 +1,13 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import { ContextMenu, getMenuPosition } from '../ContextMenu';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
+import * as DrawersContext from '@/providers/DrawersContext';
 import * as settings from '@features/settings/store/settings';
 import * as users from '@features/users/store/users';
 import * as channels from '@features/channels/store/channels';
 import * as network from '@/network/irc/network';
+import { useIgnoreStore } from '@features/ignore/store/ignore';
 import { ChannelCategory } from '@shared/types';
 
 // Mock i18next
@@ -22,6 +24,10 @@ describe('ContextMenu', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(DrawersContext, 'useUsersDrawer').mockReturnValue({
+      isUsersDrawerOpen: false,
+      toggleUsersDrawer: vi.fn(),
+    });
   });
 
   const createContextMenuMock = (overrides = {}) => ({
@@ -63,7 +69,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -82,7 +87,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -98,9 +102,40 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+
+      render(<ContextMenu />);
+      expect(document.body.textContent).toContain('contextmenu.user.priv');
+    });
+  });
+
+  describe('Priv hidden inside the same DM', () => {
+    it('should not show Priv when already in a DM with this user', () => {
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuItem: 'otherUser' })
+      );
+      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
+      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
+      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.priv);
+      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('otherUser');
+
+      render(<ContextMenu />);
+      expect(document.body.textContent).not.toContain('contextmenu.user.priv');
+    });
+
+    it('should still show Priv for a user other than the one this DM is with', () => {
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuItem: 'otherUser' })
+      );
+      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
+      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
+      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.priv);
+      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('someoneElse');
 
       render(<ContextMenu />);
       expect(document.body.textContent).toContain('contextmenu.user.priv');
@@ -116,7 +151,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]); // No +r flag
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(10);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -132,7 +166,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue(['r']);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -148,7 +181,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue(['r']);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(128);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -164,7 +196,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue(['r']);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(10);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(128);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -174,52 +205,57 @@ describe('ContextMenu', () => {
   });
 
   describe('Ignore functionality', () => {
-    it('should not show Ignore when user is not registered', () => {
-      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
-        createContextMenuMock({ contextMenuItem: 'otherUser' })
-      );
+    const mockUserMenu = (item: string) => {
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(createContextMenuMock({ contextMenuItem: item }));
       vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(15);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+      vi.spyOn(settings, 'getServer').mockReturnValue({ default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test:6667'] });
+    };
+
+    const clickItem = (label: string): void => {
+      const item = [...document.body.querySelectorAll('[role="menuitem"]')].find((element) => element.textContent === label);
+      expect(item).toBeDefined();
+      if (item) fireEvent.click(item);
+    };
+
+    beforeEach(() => {
+      useIgnoreStore.setState({ masksByNetwork: {} });
+    });
+
+    it('should ignore another user by nick, without the server', () => {
+      const mockIrcSendUserCommand = vi.spyOn(network, 'ircSendUserCommand').mockImplementation(() => false);
+      mockUserMenu('otherUser');
+
+      render(<ContextMenu />);
+      expect(document.body.textContent).not.toContain('contextmenu.user.unignore');
+      clickItem('contextmenu.user.ignore');
+
+      expect(useIgnoreStore.getState().masksByNetwork).toEqual({ TestNet: ['otherUser!*@*'] });
+      expect(mockIrcSendUserCommand).not.toHaveBeenCalled();
+      expect(mockHandleContextMenuClose).toHaveBeenCalled();
+    });
+
+    it('should offer to stop ignoring an ignored user', () => {
+      useIgnoreStore.setState({ masksByNetwork: { TestNet: ['otherUser!*@*'] } });
+      mockUserMenu('OTHERUSER');
 
       render(<ContextMenu />);
       expect(document.body.textContent).not.toContain('contextmenu.user.ignore');
+      clickItem('contextmenu.user.unignore');
+
+      expect(useIgnoreStore.getState().masksByNetwork).toEqual({});
     });
 
-    it('should show Ignore when user is registered and SILENCE is supported', () => {
-      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
-        createContextMenuMock({ contextMenuItem: 'otherUser' })
-      );
-      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
-      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue(['r']);
-      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(15);
-      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
-      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
-
-      render(<ContextMenu />);
-      expect(document.body.textContent).toContain('contextmenu.user.ignore');
-    });
-
-    it('should not show Ignore for current user', () => {
-      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
-        createContextMenuMock({ contextMenuItem: 'currentUser' })
-      );
-      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
-      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue(['r']);
-      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(15);
-      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
-      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+    it('should not offer ignoring the current user', () => {
+      mockUserMenu('currentUser');
 
       render(<ContextMenu />);
       expect(document.body.textContent).not.toContain('contextmenu.user.ignore');
+      expect(document.body.textContent).not.toContain('contextmenu.user.unignore');
     });
   });
 
@@ -232,7 +268,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -248,7 +283,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#test');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['h']);
@@ -274,7 +308,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#test');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -300,7 +333,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#test');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -327,7 +359,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
 
@@ -345,7 +376,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(users, 'getUser').mockReturnValue({
@@ -370,7 +400,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(users, 'getUser').mockReturnValue({
@@ -400,7 +429,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(users, 'getUser').mockReturnValue({
@@ -430,7 +458,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(users, 'getUser').mockReturnValue({
@@ -459,7 +486,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(users, 'getUser').mockReturnValue({
@@ -491,7 +517,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(channels, 'useChannelsStore').mockImplementation(createChannelsStoreMock([
@@ -511,7 +536,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(channels, 'useChannelsStore').mockImplementation(createChannelsStoreMock([
@@ -530,7 +554,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(channels, 'useChannelsStore').mockImplementation(createChannelsStoreMock([]) as typeof channels.useChannelsStore);
@@ -547,7 +570,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(channels, 'useChannelsStore').mockImplementation(createChannelsStoreMock([
@@ -599,8 +621,8 @@ describe('ContextMenu', () => {
       expect(container.innerHTML).toBe('');
     });
 
-    it('should call ircSendRawMessage with JOIN command when Join is clicked', () => {
-      const mockIrcSendRawMessage = vi.spyOn(network, 'ircSendRawMessage').mockImplementation(() => {});
+    it('should send JOIN when Join is clicked', () => {
+      const mockIrcSendUserCommand = vi.spyOn(network, 'ircSendUserCommand').mockImplementation(() => false);
       vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
         createChannelContextMenuMock({ contextMenuItem: '#mychannel' })
       );
@@ -610,7 +632,7 @@ describe('ContextMenu', () => {
       expect(joinButton).not.toBeNull();
       if (joinButton) fireEvent.click(joinButton);
 
-      expect(mockIrcSendRawMessage).toHaveBeenCalledWith('JOIN #mychannel');
+      expect(mockIrcSendUserCommand).toHaveBeenCalledWith('JOIN #mychannel');
       expect(mockHandleContextMenuClose).toHaveBeenCalled();
     });
 
@@ -641,7 +663,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
       vi.spyOn(channels, 'useChannelsStore').mockImplementation(createChannelsStoreMock([]) as typeof channels.useChannelsStore);
@@ -834,6 +855,34 @@ describe('ContextMenu', () => {
     });
   });
 
+  describe('Positioning by rendered size', () => {
+    beforeEach(() => {
+      Object.defineProperty(globalThis, 'innerWidth', { value: 400, writable: true });
+      Object.defineProperty(globalThis, 'innerHeight', { value: 800, writable: true });
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(250);
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(500);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should open above the anchor when the rendered menu does not fit below', () => {
+      const anchor = document.createElement('div');
+      anchor.getBoundingClientRect = () => ({
+        top: 560, bottom: 600, left: 200, right: 400, width: 200, height: 40, x: 200, y: 560,
+        toJSON: () => {},
+      });
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuAnchorElement: anchor })
+      );
+
+      render(<ContextMenu />);
+      const menuContent = document.body.querySelector('[role="menu"]');
+      expect(menuContent).toHaveStyle({ position: 'fixed', left: '150px', top: '60px', maxHeight: '800px' });
+    });
+  });
+
   describe('getMenuPosition', () => {
     beforeEach(() => {
       Object.defineProperty(globalThis, 'innerWidth', { value: 1024, writable: true });
@@ -990,7 +1039,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#test');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -1003,7 +1051,7 @@ describe('ContextMenu', () => {
     });
 
     it('should send KICK command with correct channel and nick', () => {
-      const mockIrcSendRawMessage = vi.spyOn(network, 'ircSendRawMessage').mockImplementation(() => {});
+      const mockIrcSendUserCommand = vi.spyOn(network, 'ircSendUserCommand').mockImplementation(() => false);
       vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
         createContextMenuMock({ contextMenuItem: 'targetUser' })
       );
@@ -1011,7 +1059,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#ops');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -1034,11 +1081,11 @@ describe('ContextMenu', () => {
         .find(el => el.textContent?.includes('contextmenu.user.operator.kick'));
       if (kickButton) fireEvent.click(kickButton);
 
-      expect(mockIrcSendRawMessage).toHaveBeenCalledWith('KICK #ops targetUser :kernel.kick.defaultReason');
+      expect(mockIrcSendUserCommand).toHaveBeenCalledWith('KICK #ops targetUser :kernel.kick.defaultReason');
     });
 
     it('should send BAN command with host-based mask', () => {
-      const mockIrcSendRawMessage = vi.spyOn(network, 'ircSendRawMessage').mockImplementation(() => {});
+      const mockIrcSendUserCommand = vi.spyOn(network, 'ircSendUserCommand').mockImplementation(() => false);
       vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
         createContextMenuMock({ contextMenuItem: 'targetUser' })
       );
@@ -1046,7 +1093,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#ops');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -1068,11 +1114,11 @@ describe('ContextMenu', () => {
         .find(el => el.textContent?.includes('contextmenu.user.operator.ban'));
       if (banButton) fireEvent.click(banButton);
 
-      expect(mockIrcSendRawMessage).toHaveBeenCalledWith('MODE #ops +b *!*@bad.host.com');
+      expect(mockIrcSendUserCommand).toHaveBeenCalledWith('MODE #ops +b *!*@bad.host.com');
     });
 
     it('should not send BAN command when getUser returns undefined', () => {
-      const mockIrcSendRawMessage = vi.spyOn(network, 'ircSendRawMessage').mockImplementation(() => {});
+      const mockIrcSendUserCommand = vi.spyOn(network, 'ircSendUserCommand').mockImplementation(() => false);
       vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
         createContextMenuMock({ contextMenuItem: 'departedUser' })
       );
@@ -1080,7 +1126,6 @@ describe('ContextMenu', () => {
       vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
       vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
-      vi.spyOn(settings, 'getSilenceLimit').mockReturnValue(0);
       vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.channel);
       vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('#ops');
       vi.spyOn(users, 'getCurrentUserChannelModes').mockReturnValue(['o']);
@@ -1097,7 +1142,138 @@ describe('ContextMenu', () => {
       if (banButton) fireEvent.click(banButton);
 
       // Ban should NOT send MODE since user is undefined (no hostname to create mask)
-      expect(mockIrcSendRawMessage).not.toHaveBeenCalledWith(expect.stringContaining('MODE'));
+      expect(mockIrcSendUserCommand).not.toHaveBeenCalledWith(expect.stringContaining('MODE'));
+    });
+  });
+
+  describe('Dismiss-on-outside-pointerdown vs. the opening element', () => {
+    // Some right-click flows (WebKitGTK/Linux, and rows bound to both onClick
+    // and onContextMenu) can still deliver a trailing mousedown/pointerdown on
+    // the very element that opened the menu, after Radix's dismiss layer has
+    // mounted. That must not be treated as an outside click.
+    it('does not close the menu when the trailing pointerdown lands on the anchor element', async () => {
+      const anchorElement = document.createElement('button');
+      document.body.appendChild(anchorElement);
+
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuItem: 'otherUser', contextMenuAnchorElement: anchorElement })
+      );
+      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
+      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
+      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
+      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+
+      render(<ContextMenu />);
+
+      // Radix defers registering its outside-pointerdown listener by one tick.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(anchorElement);
+
+      expect(mockHandleContextMenuClose).not.toHaveBeenCalled();
+
+      document.body.removeChild(anchorElement);
+    });
+
+    it('still closes the menu when the pointerdown lands elsewhere', async () => {
+      const anchorElement = document.createElement('button');
+      const elsewhere = document.createElement('div');
+      document.body.appendChild(anchorElement);
+      document.body.appendChild(elsewhere);
+
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuItem: 'otherUser', contextMenuAnchorElement: anchorElement })
+      );
+      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
+      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
+      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
+      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+
+      render(<ContextMenu />);
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(elsewhere);
+
+      expect(mockHandleContextMenuClose).toHaveBeenCalled();
+
+      document.body.removeChild(anchorElement);
+      document.body.removeChild(elsewhere);
+    });
+
+    // The modal menu sets `pointer-events: none` on body, so a double-click's second press on the
+    // row that opened the menu is delivered to <html>, not to the row
+    const renderWithAnchorAt = (rect: DOMRect) => {
+      const anchorElement = document.createElement('button');
+      document.body.appendChild(anchorElement);
+      vi.spyOn(anchorElement, 'getClientRects').mockReturnValue([rect] as unknown as DOMRectList);
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuItem: 'otherUser', contextMenuAnchorElement: anchorElement })
+      );
+      vi.spyOn(settings, 'getCurrentNick').mockReturnValue('currentUser');
+      vi.spyOn(settings, 'getCurrentUserFlags').mockReturnValue([]);
+      vi.spyOn(settings, 'getWatchLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getMonitorLimit').mockReturnValue(0);
+      vi.spyOn(settings, 'getCurrentChannelCategory').mockReturnValue(ChannelCategory.status);
+      vi.spyOn(settings, 'getCurrentChannelName').mockReturnValue('');
+      render(<ContextMenu />);
+      return anchorElement;
+    };
+
+    it('does not close the menu when a press on the anchor area is delivered to <html>', async () => {
+      const anchorElement = renderWithAnchorAt(new DOMRect(800, 140, 120, 40));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(document.documentElement, { clientX: 861.6875, clientY: 160.28515625 });
+
+      expect(mockHandleContextMenuClose).not.toHaveBeenCalled();
+      document.body.removeChild(anchorElement);
+    });
+
+    it('closes the menu when a press delivered to <html> lies outside the anchor', async () => {
+      const anchorElement = renderWithAnchorAt(new DOMRect(800, 140, 120, 40));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(document.documentElement, { clientX: 400, clientY: 160 });
+
+      expect(mockHandleContextMenuClose).toHaveBeenCalled();
+      document.body.removeChild(anchorElement);
+    });
+
+    // The chat log opens its menu where it was right-clicked, and the log fills most of the screen
+    const renderChatMenuOpenedAt = (position: { x: number; y: number }) => {
+      const chatLog = document.createElement('div');
+      document.body.appendChild(chatLog);
+      vi.spyOn(chatLog, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 1000, 800)] as unknown as DOMRectList);
+      vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue(
+        createContextMenuMock({ contextMenuCategory: 'chat', contextMenuItem: '#test', contextMenuAnchorElement: chatLog, contextMenuPosition: position })
+      );
+      render(<ContextMenu />);
+      return chatLog;
+    };
+
+    it('closes a menu opened on the chat log when the log is pressed somewhere else', async () => {
+      const chatLog = renderChatMenuOpenedAt({ x: 300, y: 200 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(chatLog, { clientX: 600, clientY: 500 });
+
+      expect(mockHandleContextMenuClose).toHaveBeenCalled();
+      document.body.removeChild(chatLog);
+    });
+
+    it('keeps a menu opened on the chat log through a press on the spot it was opened at', async () => {
+      const chatLog = renderChatMenuOpenedAt({ x: 300, y: 200 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fireEvent.pointerDown(document.documentElement, { clientX: 300, clientY: 200 });
+
+      expect(mockHandleContextMenuClose).not.toHaveBeenCalled();
+      document.body.removeChild(chatLog);
     });
   });
 });

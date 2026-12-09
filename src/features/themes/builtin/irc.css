@@ -1,0 +1,463 @@
+/*
+ * IRC theme — the look of simpleircclient.com: a warm paper / terminal palette,
+ * monospace everywhere, square corners and a one-line-per-message transcript.
+ *
+ * Every chat message renders the same HTML; the theme's CSS decides which parts
+ * are visible and how they are arranged:
+ *
+ *   .sic-msg                  message row; attributes:
+ *                               [data-category="default|join|part|quit|kick|mode|notice|info|me|error|motd|events"]
+ *                               ("events": one line for a run of joins/parts/quits/nick changes;
+ *                               its .sic-msg-body is the .sic-msg-events-toggle button, [data-expanded] when open)
+ *                               [data-content]   present on default/me/notice (user content)
+ *                               [data-grouped]   consecutive message from the same nick
+ *                               [data-highlight] message mentions your nick
+ *                               [data-system]    conversation-level notice (no speaker), e.g. an E2EE handshake outcome
+ *                               [data-quote]     a line written as a quote ("> text"; the body leaves out the "> ")
+ *                               [data-reply]     a reply, with .sic-msg-reply above it
+ *                               [data-shown]     briefly, the message gone to from a reply's quote or a search result
+ *                               [data-redacted]  deleted; its body is a .sic-msg-redacted note instead of the text
+ *   .sic-msg-gutter           avatar column (.sic-msg-avatar inside)
+ *   .sic-msg-header           header row: .sic-msg-nick, bot icon, .sic-msg-time-header
+ *   .sic-msg-line             the message line itself:
+ *     .sic-msg-time-inline    timestamp in the user's format: "HH:mm" + .sic-msg-time-seconds ":ss"
+ *                             (the seconds are part of the time instead when the user shows them)
+ *     .sic-msg-nick-inline    sender nick (bare text — add <> via ::before/::after)
+ *     .sic-msg-bot-inline     bot icon next to the inline nick
+ *     .sic-msg-e2ee           lock shown on end-to-end encrypted private messages
+ *     .sic-msg-body           the message text
+ *       .sic-emoji            wraps each emoji character/sequence inside the body
+ *       .sic-msg-quote        quoted lines ("> text") within a multiline message
+ *       .sic-spoiler          text hidden in its own background color, [data-revealed] once clicked
+ *     .sic-msg-time-trailing  timestamp at the end of the line
+ *   .sic-msg-embeds           link previews (YouTube, images, social)
+ *   .sic-msg-reactions        reactions under the message: a .sic-reaction button
+ *                             each (.sic-reaction-emoji, .sic-reaction-count),
+ *                             [aria-pressed="true"] on your own
+ *   .sic-msg-actions          the row's hover toolbar of .sic-msg-action buttons:
+ *                             .sic-msg-reply-action replies, .sic-msg-react adds a reaction,
+ *                             .sic-msg-delete-action deletes the message
+ *   .sic-msg-reply            above a reply, first in .sic-msg-content: what it answers
+ *                             (.sic-msg-reply-icon, .sic-msg-reply-nick, .sic-msg-reply-text)
+ *
+ * Around the messages:
+ *   [data-density]            on the chat log: "comfortable" or "compact", the spacing the user chose
+ *   --sic-time-width          on the chat log: the widest time in the user's format, in ch
+ *   .sic-date-separator       day-change row: .sic-date-separator-label (the date)
+ *                             between two .sic-date-separator-rule lines, and a
+ *                             hidden .sic-date-separator-time ("00:00" + seconds)
+ *                             for themes that print it like a transcript line
+ *   .sic-typing               "nick is typing..." line below the chat; stays
+ *                             mounted and empty (:empty) while nobody types
+ *
+ * Colors: use the app palette variables (--msg-time, --msg-default, --msg-body,
+ * --msg-join, ..., --primary, --background). Prefix rules with `.dark` for
+ * dark-mode overrides, e.g. `.dark .sic-msg-body { color: #ccc; }`.
+ * You can also retheme the whole app by overriding variables on `:root` / `.dark`
+ * — this theme does exactly that below.
+ *
+ * Debug/Status channel output has fixed styling that themes do not override.
+ */
+
+/* ---------------------------------------------------------------------------
+ * App-wide look. Same design tokens as the website (website/public/app.css):
+ *   bg #fbfaf7 / #141311, surface #f2efe8 / #1e1d1a, fg #1c1b18 / #ebe8e1,
+ *   accent (orange) #b0520a / #f29a45, accent-2 (indigo) #391dd8 / #a597ff.
+ * Hover/selection states use inverse video (fg on bg swapped), like the
+ * website's primary button and a terminal's reverse attribute.
+ * ------------------------------------------------------------------------- */
+
+:root {
+  /* Self-hosted (see index.css), so every OS renders the same face; the
+     website's system stack follows in case the font can't load. */
+  --font-sans: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --font-mono: var(--font-sans);
+  /* The app's default weight scale is tuned down for Inter; monospace system
+     fonts ship the standard instances. */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  /* Near-square corners: 4px for large surfaces, 2px buttons, 0 for small bits */
+  --radius: 0.25rem;
+
+  --background: #fbfaf7;
+  --foreground: #1c1b18;
+  --card: #fbfaf7;
+  --card-foreground: #1c1b18;
+  --popover: #fbfaf7;
+  --popover-foreground: #1c1b18;
+  --primary: #b0520a;
+  --primary-foreground: #fbfaf7;
+  --secondary: #391dd8;
+  --secondary-foreground: #fbfaf7;
+  --muted: #f2efe8;
+  --muted-foreground: #57534b;
+  --accent: #1c1b18;
+  --accent-foreground: #fbfaf7;
+  --destructive: #b42318;
+  --border: #dedad0;
+  --input: #dedad0;
+  --ring: #391dd8;
+  --chart-1: #b0520a;
+  --chart-2: #391dd8;
+  --chart-3: #4a7309;
+  --chart-4: #b42318;
+  --chart-5: #9a4a06;
+  --sidebar: #f2efe8;
+  --sidebar-foreground: #1c1b18;
+  --sidebar-primary: #b0520a;
+  --sidebar-primary-foreground: #fbfaf7;
+  --sidebar-accent: #1c1b18;
+  --sidebar-accent-foreground: #fbfaf7;
+  --sidebar-border: #dedad0;
+  --sidebar-ring: #391dd8;
+
+  /* Message colors outside the Creator's palette (the palette itself is at the end) */
+  --msg-server-from: #1c1b18;
+  --msg-server-to: #4a7309;
+  --msg-e2ee: #4a7309;
+  --msg-highlight: #b0520a;
+}
+
+.dark {
+  --background: #141311;
+  --foreground: #ebe8e1;
+  --card: #141311;
+  --card-foreground: #ebe8e1;
+  --popover: #1e1d1a;
+  --popover-foreground: #ebe8e1;
+  --primary: #f29a45;
+  --primary-foreground: #141311;
+  --secondary: #a597ff;
+  --secondary-foreground: #141311;
+  --muted: #1e1d1a;
+  --muted-foreground: #b3aea3;
+  --accent: #ebe8e1;
+  --accent-foreground: #141311;
+  --destructive: #f47c6f;
+  --border: #34322d;
+  --input: #34322d;
+  --ring: #a597ff;
+  --chart-1: #f29a45;
+  --chart-2: #a597ff;
+  --chart-3: #9ccc4a;
+  --chart-4: #f47c6f;
+  --chart-5: #e9a23b;
+  --sidebar: #1e1d1a;
+  --sidebar-foreground: #ebe8e1;
+  --sidebar-primary: #f29a45;
+  --sidebar-primary-foreground: #141311;
+  --sidebar-accent: #ebe8e1;
+  --sidebar-accent-foreground: #141311;
+  --sidebar-border: #34322d;
+  --sidebar-ring: #a597ff;
+
+  --msg-server-from: #ebe8e1;
+  --msg-server-to: #9ccc4a;
+  --msg-e2ee: #9ccc4a;
+  --msg-highlight: #f29a45;
+}
+
+/* The app body tightens Inter's tracking; monospace needs its natural advance.
+   JetBrains Mono ships coding ligatures (contextual alternates) that would
+   draw "-->" as one long arrow and "!=" as "≠"; a terminal shows each
+   character in its own cell. */
+body {
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+}
+
+::selection {
+  background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Chat transcript: one line per message, "HH:mm <nick> text"
+ *
+ * Each message is a three-column grid — timestamp | nick | text — with the
+ * line's own wrapper dissolved (display: contents), so wrapped text and link
+ * previews hang under the start of the text instead of under the timestamp.
+ * Like irssi, "<nick>" sits right after the timestamp at its natural width,
+ * so where the text starts depends on that line's nick.
+ * ------------------------------------------------------------------------- */
+
+.sic-msg {
+  display: block;
+  padding: 0.125rem 1rem;
+  line-height: 1.6;
+}
+
+[data-density='compact'] :is(.sic-msg, .sic-date-separator) {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.35;
+}
+
+.sic-msg-content {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  column-gap: 1ch;
+  align-items: baseline;
+}
+
+.sic-msg-line {
+  display: contents;
+}
+
+/* Mentions: the website's code-block rule — an accent bar on a tinted line.
+   The bar takes its width out of the padding so the timestamp column stays
+   aligned with the lines around it. */
+.sic-msg[data-highlight] {
+  padding-left: calc(1rem - 2px);
+  border-left: 2px solid var(--msg-highlight);
+  background-color: color-mix(in oklab, var(--msg-highlight) 8%, transparent);
+}
+
+/* A verifiably encrypted message gets the same treatment, in its own colour —
+   distinct from --msg-highlight above, so the two signals never look like one. */
+.sic-msg[data-e2ee='ok'] {
+  padding-left: calc(1rem - 2px);
+  border-left: 2px solid var(--msg-e2ee);
+  background-color: color-mix(in oklab, var(--msg-e2ee) 6%, transparent);
+}
+
+/* Single-line layout: no avatar column, no header row, and no bot icon next
+   to "<nick>" (terminal clients don't draw one; the user list marks bots) */
+.sic-msg-gutter,
+.sic-msg-header,
+.sic-msg-bot-inline,
+.sic-msg-time-trailing,
+.sic-msg-time-seconds {
+  display: none;
+}
+
+.sic-msg-time {
+  color: var(--msg-time);
+}
+
+.sic-msg-time-inline {
+  grid-column: 1;
+}
+
+.sic-msg-nick-inline {
+  grid-column: 2;
+  font-weight: var(--font-weight-bold, 700);
+}
+
+.sic-msg-nick-inline::before {
+  content: '<';
+  font-weight: var(--font-weight-normal, 400);
+  color: var(--msg-time);
+}
+
+.sic-msg-nick-inline::after {
+  content: '>';
+  font-weight: var(--font-weight-normal, 400);
+  color: var(--msg-time);
+}
+
+/* Actions read as "* nick waves" rather than "<nick> waves" */
+.sic-msg[data-category='me'] .sic-msg-nick-inline::before {
+  content: '* ';
+  color: inherit;
+}
+
+.sic-msg[data-category='me'] .sic-msg-nick-inline::after {
+  content: none;
+}
+
+/* Notices read as "-nick- text", the way every terminal client prints them */
+.sic-msg[data-category='notice'] .sic-msg-nick-inline::before,
+.sic-msg[data-category='notice'] .sic-msg-nick-inline::after {
+  content: '-';
+}
+
+/* The chat log sets `word-break: break-all`; wrap at spaces instead, and only
+   break inside a word that can't fit on a line by itself (a long URL) */
+.sic-msg-body {
+  grid-column: 3;
+  color: var(--msg-default);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Status lines (join/part/quit/kick/mode/info/error/motd) have no nick; mark
+   them the way irssi does, "HH:mm -!- text", with the dim marker right after
+   the timestamp. The body spans the nick and text columns, and a hanging
+   indent of the marker's width ("-!- ", 4ch of monospace) keeps wrapped lines
+   under the text, not the marker.
+   Debug/Status output is excluded: its fixed styling can't outrank these.
+   The day-change line (further down) is laid out as one of these. */
+.sic-msg:not([data-content], [data-system], [data-debug]) .sic-msg-body,
+.sic-date-separator-label {
+  grid-column: 2 / -1;
+  padding-left: 4ch;
+  text-indent: -4ch;
+}
+
+/* text-indent is inherited, and an inline-block descendant (an emoji) would
+   apply it to its own first line */
+.sic-msg:not([data-content], [data-system], [data-debug]) .sic-msg-body *,
+.sic-date-separator-label * {
+  text-indent: 0;
+}
+
+.sic-msg:not([data-content], [data-system], [data-debug]) .sic-msg-body::before,
+.sic-date-separator-label::before {
+  content: '-!-';
+  margin-right: 1ch;
+  color: var(--msg-time);
+  font-style: normal;
+}
+
+/* Membership changes get weechat's ASCII arrows instead of "-!-" (replacing
+   the default → / ← from index.css), in the line's own join/part colour.
+   Three characters like "-!-", so the text stays in the same column. */
+.sic-msg[data-category='join']:not([data-debug]) .sic-msg-body::before {
+  content: '-->';
+  color: inherit;
+}
+
+.sic-msg:is([data-category='part'], [data-category='quit'], [data-category='kick']):not([data-debug]) .sic-msg-body::before {
+  content: '<--';
+  color: inherit;
+}
+
+/* The MOTD is ASCII art more often than not: keep its spacing */
+.sic-msg[data-category='motd'] .sic-msg-body {
+  white-space: pre-wrap;
+}
+
+/* Link previews and reactions sit in the text column, under the message they
+   belong to. Square, outlined thumbnails instead of the default rounded ones. */
+.sic-msg-reply,
+.sic-msg-embeds,
+.sic-msg-reactions {
+  grid-column: 3;
+}
+
+.sic-reaction,
+.sic-msg-action {
+  border-radius: 0;
+}
+
+/* On a narrow screen, hanging text under each line's own nick leaves a long
+   nick only a sliver of width and staggers the lines. There the text runs on
+   after "<nick>" and wraps to one shared column, the nick column (the time and
+   a space of monospace). */
+.sic-msg {
+  container-type: inline-size;
+}
+
+@container (max-width: 32rem) {
+  .sic-msg[data-content] .sic-msg-line {
+    display: block;
+    grid-column: 1 / -1;
+    padding-left: calc(var(--sic-time-width, 5ch) + 1ch);
+    text-indent: calc(-1 * (var(--sic-time-width, 5ch) + 1ch));
+  }
+
+  .sic-msg[data-content] .sic-msg-line * {
+    text-indent: 0;
+  }
+
+  .sic-msg[data-content] :is(.sic-msg-time-inline, .sic-msg-nick-inline) {
+    margin-right: 1ch;
+  }
+
+  .sic-msg[data-content] :is(.sic-msg-reply, .sic-msg-embeds, .sic-msg-reactions) {
+    grid-column: 1 / -1;
+    padding-left: calc(var(--sic-time-width, 5ch) + 1ch);
+  }
+}
+
+.sic-msg-embeds :is(img, iframe) {
+  border-radius: 0;
+  border: 1px solid var(--border);
+}
+
+/* Emoji render larger than surrounding text so they stay recognizable.
+   text-bottom keeps the surrounding text pinned to its normal baseline —
+   the (taller) emoji grows upward instead of the whole line re-centering. */
+.sic-emoji {
+  display: inline-block;
+  font-size: 1.3em;
+  line-height: 1;
+  vertical-align: text-bottom;
+}
+
+/* System messages: no link previews — a kick/part reason can contain a URL,
+   and a preview under a membership line reads as noise, not content. */
+.sic-msg:not([data-content]) .sic-msg-embeds {
+  display: none;
+}
+
+/* Conversation-level system notices (e.g. E2EE handshake outcomes): centred
+   across the whole row and set off from the line above so a header-less line
+   doesn't read as a continuation of whoever spoke last. */
+.sic-msg[data-system] {
+  margin-top: 0.375rem;
+  text-align: center;
+}
+
+.sic-msg[data-system] .sic-msg-time-inline {
+  display: none;
+}
+
+.sic-msg[data-system] .sic-msg-body {
+  grid-column: 1 / -1;
+  color: var(--msg-info);
+}
+
+/* End-to-end encryption indicator: inherits the timestamp colour by default,
+   with the failure state left in its inline error colour so an unreadable
+   message stays visually distinct from a successfully decrypted one. */
+.sic-msg-e2ee {
+  vertical-align: -0.125em;
+  opacity: 0.85;
+}
+
+.sic-msg[data-e2ee='failed'] .sic-msg-body {
+  font-style: italic;
+  opacity: 0.75;
+}
+
+/* ---------------------------------------------------------------------------
+ * Around the transcript: day changes (as status lines) and the typing line
+ * ------------------------------------------------------------------------- */
+
+/* "00:00 -!- 9 September 2026" on the same grid as a message row, so the
+   timestamp, the marker and the date line up with the status lines around it
+   (the label shares the status-line rules above). The utility classes it
+   carries for the default look (flex, gap, small text) are overridden here. */
+.sic-date-separator {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0 1ch;
+  align-items: baseline;
+  padding: 0.125rem 1rem;
+  line-height: 1.6;
+}
+
+.sic-date-separator-rule {
+  display: none;
+}
+
+.sic-date-separator-time {
+  display: inline;
+  grid-column: 1;
+  color: var(--msg-time);
+}
+
+.sic-date-separator-label {
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+  color: var(--msg-time);
+}
+
+.sic-typing {
+  padding-left: 1rem;
+  color: var(--msg-time);
+}

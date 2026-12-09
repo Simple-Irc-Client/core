@@ -11,11 +11,12 @@ const WizardChannelList = () => {
   const { t } = useTranslation();
 
   const isChannelListLoadingFinished = useChannelListStore((state) => state.finished);
+  const channelListRefusal = useChannelListStore((state) => state.refusal);
 
   const [selectedChannels, setSelectedChannels] = useState<string[]>(() => getChannelsToAutoJoin());
 
   const channelList = useMemo(
-    () => (isChannelListLoadingFinished ? (getChannelListSortedByUsers() ?? []) : []),
+    () => (isChannelListLoadingFinished ? getChannelListSortedByUsers() : []),
     [isChannelListLoadingFinished]
   );
 
@@ -33,7 +34,7 @@ const WizardChannelList = () => {
   };
 
   const translations = {
-    searchPlaceholder: t('wizard.channels.toolbar.search.placeholder') ?? 'Search',
+    searchPlaceholder: t('wizard.channels.toolbar.search.placeholder'),
     loading: t('wizard.channels.loading'),
     noResults: t('wizard.channels.toolbar.search.no.results'),
     columnName: t('wizard.channels.column.name'),
@@ -48,6 +49,7 @@ const WizardChannelList = () => {
         <ChannelListTable
           channelList={channelList}
           isLoading={!isChannelListLoadingFinished}
+          refusal={channelListRefusal}
           selectedChannels={selectedChannels}
           onSelectionChange={handleSelectionChange}
           height={350}

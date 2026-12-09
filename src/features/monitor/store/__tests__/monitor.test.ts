@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { setCaseMapping } from '@features/settings/store/settings';
 import {
   addMonitoredNick,
   removeMonitoredNick,
+  renameMonitoredNick,
   setMonitorOnline,
   setMonitorOffline,
   setMultipleMonitorOnline,
@@ -233,6 +235,44 @@ describe('monitor store', () => {
     });
   });
 
+  describe('renameMonitoredNick', () => {
+    it('should move the entry to the new key, preserving its online status', () => {
+      addMonitoredNick('Bob');
+      setMonitorOnline('Bob', 'Bob!user@host');
+
+      renameMonitoredNick('Bob', 'Bob2');
+
+      expect(isNickMonitored('Bob')).toBe(false);
+      expect(isNickMonitored('Bob2')).toBe(true);
+      expect(isNickOnline('Bob2')).toBe(true);
+      expect(getMonitoredUsers()[0]?.nick).toBe('Bob2');
+    });
+
+    it('should preserve offline status too', () => {
+      addMonitoredNick('Bob');
+
+      renameMonitoredNick('Bob', 'Bob2');
+
+      expect(isNickOnline('Bob2')).toBe(false);
+    });
+
+    it('should be a no-op when the old nick is not monitored', () => {
+      renameMonitoredNick('Ghost', 'Ghost2');
+
+      expect(isNickMonitored('Ghost')).toBe(false);
+      expect(isNickMonitored('Ghost2')).toBe(false);
+    });
+
+    it('should be case insensitive on the old key', () => {
+      addMonitoredNick('Bob');
+
+      renameMonitoredNick('BOB', 'Bob2');
+
+      expect(isNickMonitored('Bob')).toBe(false);
+      expect(isNickMonitored('Bob2')).toBe(true);
+    });
+  });
+
   describe('clearMonitorList', () => {
     it('should clear all monitored users', () => {
       addMonitoredNick('User1');
@@ -268,6 +308,34 @@ describe('monitor store', () => {
       const updatedUsers = getMonitoredUsers();
 
       expect(updatedUsers[0]?.lastUpdate).toBeGreaterThan(initialTime);
+    });
+  });
+
+  describe('CASEMAPPING', () => {
+    afterEach(() => {
+      setCaseMapping('rfc1459');
+    });
+
+    it('treats [] and {} as the same nick under rfc1459', () => {
+      setCaseMapping('rfc1459');
+      addMonitoredNick('nick[a]');
+      setMultipleMonitorOnline(['NICK{A}']);
+
+      expect(getMonitoredUsers()).toHaveLength(1);
+      expect(isNickOnline('nick[a]')).toBe(true);
+    });
+
+    it('keeps [] and {} distinct under ascii', () => {
+      setCaseMapping('ascii');
+      addMonitoredNick('nick[a]');
+
+      expect(isNickMonitored('nick{a}')).toBe(false);
+    });
+
+    it('does not fold non-ASCII letters the server considers distinct', () => {
+      addMonitoredNick('Łukasz');
+
+      expect(isNickMonitored('łukasz')).toBe(false);
     });
   });
 });

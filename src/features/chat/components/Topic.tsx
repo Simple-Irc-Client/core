@@ -1,27 +1,30 @@
 import { useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChannelsDrawer, useUsersDrawer } from '@/providers/DrawersContext';
-import { Menu, Save, Users } from 'lucide-react';
+import { Menu, Save, Search, Users } from 'lucide-react';
 import { useCurrentStore } from '@features/chat/store/current';
-import { useSettingsStore } from '@features/settings/store/settings';
+import { isSameName, useSettingsStore, type TimeSettings } from '@features/settings/store/settings';
 import { useUsersStore } from '@features/users/store/users';
 import { getCurrentNick } from '@features/settings/store/settings';
 import { getTopicSetBy, getTopicTime } from '@features/channels/store/channels';
-import { ircSendRawMessage } from '@/network/irc/network';
+import { ircSendCommand } from '@/network/irc/network';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { Button } from '@shared/components/ui/button';
 import { Input } from '@shared/components/ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@shared/components/ui/tooltip';
-import { format } from 'date-fns';
-import { getDateFnsLocale } from '@/shared/lib/dateLocale';
+import { formatDateTime } from '@shared/lib/dateTime';
 import type { TFunction } from 'i18next';
 import { parseIrcFormatting, renderFormattedSegments } from '@/shared/lib/ircFormatting';
 import { getUserDisplayName } from '@shared/lib/displayName';
+import { useThemeBackgroundStore } from '@features/themes/themeBackground';
 import ChannelSettingsButton from '@features/channels/components/ChannelSettings/ChannelSettingsButton';
+import E2eeStatusButton from '@features/e2ee/components/E2eeStatusButton';
+import ChannelEncryptionHint from '@features/e2ee/components/ChannelEncryptionHint';
+import { openMessageSearch } from '@features/shortcuts/store/shortcuts';
 
 const TOPIC_EDIT_FLAGS = new Set(['q', 'a', 'o']);
 
-const formatTopicTooltip = (channelName: string, t: TFunction): string | undefined => {
+const formatTopicTooltip = (channelName: string, t: TFunction, timeSettings: TimeSettings): string | undefined => {
   const topicSetBy = getTopicSetBy(channelName);
   const topicTime = getTopicTime(channelName);
 
@@ -32,26 +35,28 @@ const formatTopicTooltip = (channelName: string, t: TFunction): string | undefin
   const date = new Date(topicTime * 1000);
   return t('main.topic.setBy', {
     nick: getUserDisplayName(topicSetBy),
-    date: format(date, 'd MMM yyyy HH:mm', { locale: getDateFnsLocale() }),
+    date: formatDateTime(date, timeSettings),
     interpolation: { escapeValue: false },
   });
 };
 
-// Inner component that resets when topic changes via key prop
+// Keyed by channel and topic: a new topic, or another channel with the same one, drops an unsaved edit
 const TopicInput = ({ topic, currentChannelName }: { topic: string; currentChannelName: string }) => {
   const { t } = useTranslation();
   const [editedTopic, setEditedTopic] = useState(topic);
+  const timeFormat = useSettingsStore((state) => state.timeFormat);
+  const showSeconds = useSettingsStore((state) => state.showSeconds);
 
   const canEditTopic = useUsersStore((state) => {
     const nick = getCurrentNick();
     const user = state.users.find((u) => u.nick === nick);
-    const channel = user?.channels.find((ch) => ch.name === currentChannelName);
+    const channel = user?.channels.find((ch) => isSameName(ch.name, currentChannelName));
     return channel?.flags.some((flag) => TOPIC_EDIT_FLAGS.has(flag)) ?? false;
   });
 
   const handleSaveTopic = () => {
     if (editedTopic !== topic) {
-      ircSendRawMessage(`TOPIC ${currentChannelName} :${editedTopic}`);
+      ircSendCommand(`TOPIC ${currentChannelName} :${editedTopic}`, { window: currentChannelName });
     }
   };
 
@@ -61,8 +66,9 @@ const TopicInput = ({ topic, currentChannelName }: { topic: string; currentChann
     }
   };
 
-  const topicTooltip = formatTopicTooltip(currentChannelName, t);
+  const topicTooltip = formatTopicTooltip(currentChannelName, t, { timeFormat, showSeconds });
   const formattedSegments = parseIrcFormatting(topic);
+  const backgroundLuminance = useThemeBackgroundStore((s) => s.luminance);
 
   return (
     <>
@@ -81,7 +87,7 @@ const TopicInput = ({ topic, currentChannelName }: { topic: string; currentChann
                 />
               ) : (
                 <div data-testid="topic-display" className="min-h-8 w-full flex items-center px-3 text-sm truncate">
-                  {renderFormattedSegments(formattedSegments)}
+                  {renderFormattedSegments(formattedSegments, undefined, backgroundLuminance)}
                 </div>
               )}
             </div>
@@ -104,8 +110,8 @@ const Topic = () => {
   const currentChannelName = useSettingsStore((state) => state.currentChannelName);
   const currentChannelCategory = useSettingsStore((state) => state.currentChannelCategory);
 
-  const { isChannelsDrawerOpen, setChannelsDrawerStatus } = useChannelsDrawer();
-  const { isUsersDrawerOpen, setUsersDrawerStatus } = useUsersDrawer();
+  const { isChannelsDrawerOpen, toggleChannelsDrawer } = useChannelsDrawer();
+  const { isUsersDrawerOpen, toggleUsersDrawer } = useUsersDrawer();
 
   const isDebugChannel = [DEBUG_CHANNEL, STATUS_CHANNEL].includes(currentChannelName);
   const showUsersToggle = currentChannelCategory === 'channel' || currentChannelCategory === 'priv';
@@ -114,20 +120,36 @@ const Topic = () => {
   return (
     <div className="flex min-h-12 min-w-0 items-center border-b border-border pt-safe pl-safe-4 pr-safe-4">
       {!isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={setChannelsDrawerStatus} className="h-10 lg:hidden shrink-0 mr-2" aria-label={t('main.topic.toggleChannels')}>
+        <Button variant="ghost" onClick={toggleChannelsDrawer} className="h-10 lg:hidden shrink-0 mr-2" aria-label={t('main.topic.toggleChannels')}>
           <Menu className="h-4 w-4" />
         </Button>
       )}
-      <span className="font-semibold text-sm shrink-0">{currentChannelName}</span>
+      <span data-testid="chat-header-name" className="font-semibold text-sm shrink-0 flex items-center gap-1.5">
+        {currentChannelName}
+      </span>
       {!isDebugChannel && (
         <>
           <span className="mx-2 text-border shrink-0" aria-hidden="true">|</span>
-          <TopicInput key={topic} topic={topic} currentChannelName={currentChannelName} />
+          <TopicInput key={`${currentChannelName} ${topic}`} topic={topic} currentChannelName={currentChannelName} />
         </>
       )}
+      {!isAnyDrawerOpen && (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" onClick={openMessageSearch} className="h-12 ml-auto shrink-0" aria-label={t('search.open')}>
+                <Search className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('search.open')}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
       {!isDebugChannel && !isAnyDrawerOpen && <ChannelSettingsButton channelName={currentChannelName} />}
+      {currentChannelCategory === 'priv' && !isAnyDrawerOpen && <E2eeStatusButton channelName={currentChannelName} />}
+      {currentChannelCategory === 'channel' && !isAnyDrawerOpen && <ChannelEncryptionHint />}
       {showUsersToggle && !isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={setUsersDrawerStatus} className="h-10 lg:hidden shrink-0 ml-2" aria-label={t('main.topic.toggleUsers')}>
+        <Button variant="ghost" onClick={toggleUsersDrawer} className="h-10 lg:hidden shrink-0 ml-2" aria-label={t('main.topic.toggleUsers')}>
           <Users className="h-4 w-4" />
         </Button>
       )}

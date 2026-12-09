@@ -1,12 +1,21 @@
-import { describe, expect, it, vi, beforeEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, expect, it, vi, beforeEach, beforeAll, afterEach } from 'vitest';
+import { act, render, screen, fireEvent } from '@testing-library/react';
+import i18next from 'i18next';
 import Main from '@features/chat/components/Chat';
 import * as settingsStore from '@features/settings/store/settings';
 import * as currentStore from '@features/chat/store/current';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
+import * as chatHistoryFile from '@/network/irc/chatHistory';
 import { MessageCategory, type Message, type User } from '@shared/types';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
+import { clearAllReplies, getReplyTo } from '@features/replies/store/replyTo';
+import { useGoToMessageStore } from '@features/chat/store/goToMessage';
+import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
+import { useUsersStore } from '@features/users/store/users';
+import * as network from '@/network/irc/network';
+import { endIrcSession } from '@/network/irc/session';
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -33,6 +42,7 @@ const createUserNick = (overrides: Partial<User> = {}): User => ({
 // theme's CSS decides which parts are visible. jsdom does not apply CSS, so these
 // tests assert the DOM contract (sic-* class names + data attributes), not the
 // visual outcome of a particular theme.
+const getLog = (container: HTMLElement) => container.querySelector<HTMLDivElement>('[data-testid="chat-log"]') as HTMLDivElement;
 const getMessages = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.sic-msg')];
 const getHeaderNick = (container: HTMLElement) => container.querySelector<HTMLElement>('.sic-msg-header .sic-msg-nick');
 const getInlineNick = (container: HTMLElement) => container.querySelector<HTMLElement>('.sic-msg-nick-inline');
@@ -68,6 +78,11 @@ describe('Chat tests', () => {
       contextMenuPosition: null,
     });
 
+    vi.spyOn(ContextMenuContext, 'useContextMenuActions').mockReturnValue({
+      handleContextMenuUserClick: mockHandleContextMenuUserClick,
+      handleContextMenuClose: mockHandleContextMenuClose,
+    });
+
     // Default channel types mock
     vi.spyOn(settingsStore, 'getChannelTypes').mockReturnValue(['#']);
   });
@@ -77,6 +92,12 @@ describe('Chat tests', () => {
     theme?: string;
     messages?: Message[];
     isConnected?: boolean;
+    clientTagDeny?: string[];
+    membershipEvents?: settingsStore.SettingsStore['membershipEvents'];
+    density?: settingsStore.Density;
+    timeFormat?: settingsStore.TimeFormat;
+    showSeconds?: boolean;
+    newMessagesFrom?: string;
   } = {}) => {
     const {
       currentChannelName = '#test',
@@ -89,12 +110,19 @@ describe('Chat tests', () => {
         currentChannelName,
         theme,
         isConnected: overrides.isConnected ?? true,
+        clientTagDeny: overrides.clientTagDeny ?? [],
+        nick: 'me',
+        membershipEvents: overrides.membershipEvents ?? 'collapse',
+        caseMapping: 'rfc1459',
+        density: overrides.density ?? 'comfortable',
+        timeFormat: overrides.timeFormat ?? '24h',
+        showSeconds: overrides.showSeconds ?? false,
       } as unknown as settingsStore.SettingsStore)
     );
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (selector: any) => selector({ messages })
+      (selector: any) => selector({ messages, newMessagesFrom: overrides.newMessagesFrom })
     );
   };
 
@@ -137,10 +165,31 @@ describe('Chat tests', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // scrollTop should be set to scrollHeight (scroll to bottom)
       expect(scrollContainer.scrollTop).toBe(scrollContainer.scrollHeight);
+    });
+  });
+
+  describe('Layout settings for themes', () => {
+    it('should tell themes the spacing the user chose', () => {
+      setupMocks({ density: 'compact' });
+
+      render(<Main />);
+
+      expect(screen.getByTestId('chat-log')).toHaveAttribute('data-density', 'compact');
+    });
+
+    it('should tell themes how wide the time is', () => {
+      setupMocks();
+      const { unmount } = render(<Main />);
+      expect(screen.getByTestId('chat-log').style.getPropertyValue('--sic-time-width')).toBe('5ch');
+      unmount();
+
+      setupMocks({ timeFormat: '12h', showSeconds: true });
+      render(<Main />);
+      expect(screen.getByTestId('chat-log').style.getPropertyValue('--sic-time-width')).toBe('11ch');
     });
   });
 
@@ -264,6 +313,26 @@ describe('Chat tests', () => {
       expect(container.querySelector('.sic-msg-embeds')).toBeInTheDocument();
     });
 
+    it('should preview no link hidden in a spoiler', () => {
+      setupMocks({
+        messages: [createMessage({ id: '1', message: 'the twist: \x0314,14https://youtu.be/dQw4w9WgXcQ https://example.com/end.png\x03', nick: 'TestUser' })],
+      });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-embeds')?.childElementCount).toBe(0);
+    });
+
+    it('should preview a link however it is formatted', () => {
+      setupMocks({
+        messages: [createMessage({ id: '1', message: 'watch \x02https://youtu.be/dQw4w9WgXcQ\x02 now', nick: 'TestUser' })],
+      });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-embeds a[href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"]')).toBeInTheDocument();
+    });
+
     it('should display avatar letter when no avatar image', () => {
       setupMocks({
         messages: [createMessage({ id: '1', message: 'Test', nick: 'TestUser' })],
@@ -302,10 +371,9 @@ describe('Chat tests', () => {
       });
 
       render(<Main />);
+      fireEvent.load(screen.getByAltText('ImageUser'));
 
-      const img = screen.getByRole('img');
-      expect(img).toHaveAttribute('src', 'https://example.com/avatar.png');
-      expect(img).toHaveAttribute('alt', 'ImageUser');
+      expect(screen.getByRole('img')).toHaveAttribute('src', 'https://example.com/avatar.png');
     });
 
     it('should display fallback letter when avatar fails to load', () => {
@@ -321,12 +389,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenAvatar'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();
@@ -457,6 +520,67 @@ describe('Chat tests', () => {
     });
   });
 
+  describe('Membership events', () => {
+    const joins = (): Message[] => [
+      createMessage({ id: 'say', nick: 'alice', message: 'hi all' }),
+      createMessage({ id: 'j1', nick: 'bob', message: 'bob has joined', category: MessageCategory.join }),
+      createMessage({ id: 'j2', nick: 'carol', message: 'carol has joined', category: MessageCategory.join }),
+      createMessage({ id: 'n1', message: 'dave has changed his nickname to dave_', category: MessageCategory.info, renamed: { from: 'dave', to: 'dave_' } }),
+    ];
+
+    it('should show events in a row as one line that lists who did what', () => {
+      setupMocks({ messages: joins() });
+
+      const { container } = render(<Main />);
+
+      const toggle = screen.getByRole('button', { expanded: false });
+      expect(toggle).toHaveTextContent('Weszli: bob, carol · Zmienili nick: dave → dave_');
+      expect(container.querySelector('.sic-msg[data-category="events"]')).not.toBeNull();
+      expect(container.textContent).not.toContain('bob has joined');
+      // The run's wrapper carries its last event's id, which older history cannot change
+      expect(container.querySelector('[data-message-id="n1"] .sic-msg[data-category="events"]')).not.toBeNull();
+    });
+
+    it('should show and hide the events themselves', () => {
+      setupMocks({ messages: joins() });
+
+      const { container } = render(<Main />);
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+      expect(screen.getByRole('button', { expanded: true })).toBeInTheDocument();
+      expect(container.textContent).toContain('bob has joined');
+      expect(container.textContent).toContain('carol has joined');
+
+      fireEvent.click(screen.getByRole('button', { expanded: true }));
+      expect(container.textContent).not.toContain('bob has joined');
+    });
+
+    it('should show every event line with "all"', () => {
+      setupMocks({ messages: joins(), membershipEvents: 'all' });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg[data-category="events"]')).toBeNull();
+      expect(getMessages(container)).toHaveLength(4);
+    });
+
+    it.each([STATUS_CHANNEL, DEBUG_CHANNEL])('should not collapse in %s', (channel) => {
+      setupMocks({ currentChannelName: channel, messages: joins() });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg[data-category="events"]')).toBeNull();
+    });
+
+    it('should not group a message after a run with the one before it', () => {
+      setupMocks({ messages: [...joins(), createMessage({ id: 'again', nick: 'alice', message: 'still here' })] });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('[data-message-id="again"] .sic-msg')).not.toHaveAttribute('data-grouped');
+    });
+  });
+
   describe('Message categories', () => {
     it.each([
       ['join', MessageCategory.join, MessageColor.join, 'User joined'],
@@ -519,9 +643,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/bot.png');
-        expect(avatar).toHaveAttribute('alt', 'Pomocnik');
+        expect(screen.getByAltText('Pomocnik')).toHaveAttribute('src', 'https://example.com/bot.png');
       });
 
       it('should show avatar fallback letter for notice messages without avatar', () => {
@@ -623,9 +745,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatar = screen.getByRole('img');
-        expect(avatar).toHaveAttribute('src', 'https://example.com/avatar.png');
-        expect(avatar).toHaveAttribute('alt', 'ActionUser');
+        expect(screen.getByAltText('ActionUser')).toHaveAttribute('src', 'https://example.com/avatar.png');
       });
 
       it('should show nick for /me messages', () => {
@@ -797,7 +917,7 @@ describe('Chat tests', () => {
 
         render(<Main />);
 
-        const avatarContainer = screen.getByRole('img').parentElement;
+        const avatarContainer = screen.getByAltText('ActionUser').parentElement;
         expect(avatarContainer).not.toBeNull();
         if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
@@ -888,6 +1008,35 @@ describe('Chat tests', () => {
       expect(messages[2]).not.toHaveAttribute('data-grouped');
     });
 
+    it('should not mark a message as grouped after more than 5 minutes of silence', () => {
+      setupMocks({
+        messages: [
+          createMessage({ id: '1', message: 'Hello', nick: 'User1', time: '2024-01-01T12:00:00Z' }),
+          createMessage({ id: '2', message: 'Back again', nick: 'User1', time: '2024-01-01T12:05:01Z' }),
+          createMessage({ id: '3', message: 'Still here', nick: 'User1', time: '2024-01-01T12:06:00Z' }),
+        ],
+      });
+
+      const { container } = render(<Main />);
+
+      const messages = getMessages(container);
+      expect(messages[1]).not.toHaveAttribute('data-grouped');
+      expect(messages[2]).toHaveAttribute('data-grouped');
+    });
+
+    it('should mark a message as grouped exactly 5 minutes after the previous one', () => {
+      setupMocks({
+        messages: [
+          createMessage({ id: '1', message: 'Hello', nick: 'User1', time: '2024-01-01T12:00:00Z' }),
+          createMessage({ id: '2', message: 'Same thought', nick: 'User1', time: '2024-01-01T12:05:00Z' }),
+        ],
+      });
+
+      const { container } = render(<Main />);
+
+      expect(getMessages(container)[1]).toHaveAttribute('data-grouped');
+    });
+
     it('should handle mixed string and User object nicks for grouping', () => {
       setupMocks({
         messages: [
@@ -913,7 +1062,7 @@ describe('Chat tests', () => {
 
       // The superset DOM keeps the avatar/header in grouped messages so custom
       // themes can opt out of grouping purely via CSS
-      expect(screen.getAllByRole('img')).toHaveLength(2);
+      expect(screen.getAllByAltText('User1')).toHaveLength(2);
     });
   });
 
@@ -986,7 +1135,7 @@ describe('Chat tests', () => {
 
       render(<Main />);
 
-      const avatarContainer = screen.getByRole('img').parentElement;
+      const avatarContainer = screen.getByAltText('AvatarUser').parentElement;
       expect(avatarContainer).not.toBeNull();
       if (avatarContainer) fireEvent.contextMenu(avatarContainer);
 
@@ -1109,12 +1258,62 @@ describe('Chat tests', () => {
     });
   });
 
+  describe('Loading older history', () => {
+    const scrollUpTo = (scrollContainer: HTMLDivElement, scrollTop: number): void => {
+      Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
+      Object.defineProperty(scrollContainer, 'clientHeight', { value: 400, configurable: true });
+      scrollContainer.scrollTop = 600;
+      fireEvent.scroll(scrollContainer);
+      scrollContainer.scrollTop = scrollTop;
+      fireEvent.scroll(scrollContainer);
+    };
+
+    it('should ask for older messages when the user scrolls up near the top', () => {
+      const requestOlderHistory = vi.spyOn(chatHistoryFile, 'requestOlderHistory').mockImplementation(() => true);
+      setupMocks({ currentChannelName: '#channel1', messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+
+      scrollUpTo(getLog(container), 150);
+
+      expect(requestOlderHistory).toHaveBeenCalledWith('#channel1');
+    });
+
+    it('should not ask while the user reads further down', () => {
+      const requestOlderHistory = vi.spyOn(chatHistoryFile, 'requestOlderHistory').mockImplementation(() => true);
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+
+      scrollUpTo(getLog(container), 300);
+
+      expect(requestOlderHistory).not.toHaveBeenCalled();
+    });
+
+    it('should keep what the user reads in place when older messages go in above it', () => {
+      vi.spyOn(chatHistoryFile, 'requestOlderHistory').mockImplementation(() => true);
+      const tops: Record<string, number> = { '2': 10, '3': 60 };
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { top: tops[this.closest<HTMLElement>('[data-message-id]')?.dataset.messageId ?? ''] ?? 0 } as DOMRect;
+      });
+      const shown = [createMessage({ id: '2' }), createMessage({ id: '3' })];
+      setupMocks({ messages: shown });
+      const { container, rerender } = render(<Main />);
+      const scrollContainer = getLog(container);
+      scrollUpTo(scrollContainer, 100);
+
+      tops['2'] = 310;
+      setupMocks({ messages: [createMessage({ id: '1', time: '2024-01-01T11:00:00Z' }), ...shown] });
+      rerender(<Main />);
+
+      expect(scrollContainer.scrollTop).toBe(400);
+    });
+  });
+
   describe('Scroll behavior on channel change', () => {
     it('should scroll to bottom synchronously on channel change', () => {
       setupMocks({ currentChannelName: '#channel1', messages: [createMessage({ id: '1' })] });
 
       const { container, rerender } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate scroll container dimensions
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
@@ -1136,7 +1335,7 @@ describe('Chat tests', () => {
       setupMocks({ currentChannelName: '#channel1', messages: [createMessage({ id: '1' })] });
 
       const { container, rerender } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate scroll container dimensions
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
@@ -1161,7 +1360,7 @@ describe('Chat tests', () => {
       setupMocks({ currentChannelName: '#channel1', messages: [createMessage({ id: '1' })] });
 
       const { container, rerender } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate scroll container dimensions
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
@@ -1184,7 +1383,7 @@ describe('Chat tests', () => {
       setupMocks({ currentChannelName: '#channel1', messages: [createMessage({ id: '1' })] });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // After initial render, content loads and ResizeObserver fires
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 500, configurable: true });
@@ -1296,6 +1495,24 @@ describe('Chat tests', () => {
     });
   });
 
+  describe('Plaintext in an encrypted conversation', () => {
+    it('warns on a message the peer sent outside the encryption', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'trust me', isOutsideEncryption: true })] });
+
+      render(<Main />);
+
+      expect(screen.getAllByLabelText(i18next.t('e2ee.indicator.outsideEncryption')).length).toBeGreaterThan(0);
+    });
+
+    it('does not warn on an ordinary message', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'hello' })] });
+
+      render(<Main />);
+
+      expect(screen.queryByLabelText(i18next.t('e2ee.indicator.outsideEncryption'))).not.toBeInTheDocument();
+    });
+  });
+
   describe('Bot indicator', () => {
     it('should display bot indicator in the header when nick is a bot user', () => {
       setupMocks({
@@ -1389,12 +1606,79 @@ describe('Chat tests', () => {
     });
   });
 
+  describe('Jump to the newest messages', () => {
+    const jumpButton = () => screen.queryByRole('button', { name: i18next.t('main.chat.jumpToBottom') });
+
+    const scrollTo = (log: HTMLDivElement, scrollTop: number): void => {
+      Object.defineProperty(log, 'scrollHeight', { value: 2000, configurable: true });
+      Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+      log.scrollTop = 1600;
+      fireEvent.scroll(log);
+      log.scrollTop = scrollTop;
+      fireEvent.scroll(log);
+    };
+
+    it('should not offer it at the bottom, nor less than a screen above it', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+      expect(jumpButton()).not.toBeInTheDocument();
+
+      scrollTo(getLog(container), 1300);
+
+      expect(jumpButton()).not.toBeInTheDocument();
+    });
+
+    it('should offer it more than a screen above the bottom, and hide it back down there', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+      const log = getLog(container);
+
+      scrollTo(log, 1000);
+      expect(jumpButton()).toBeInTheDocument();
+
+      log.scrollTop = 1600;
+      fireEvent.scroll(log);
+      expect(jumpButton()).not.toBeInTheDocument();
+    });
+
+    it('should offer it once new messages push the bottom more than a screen away', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container, rerender } = render(<Main />);
+      const log = getLog(container);
+      scrollTo(log, 1300);
+      expect(jumpButton()).not.toBeInTheDocument();
+
+      Object.defineProperty(log, 'scrollHeight', { value: 2500, configurable: true });
+      setupMocks({ messages: [createMessage({ id: '1' }), createMessage({ id: '2' })] });
+      rerender(<Main />);
+
+      expect(jumpButton()).toBeInTheDocument();
+    });
+
+    it('should scroll to the bottom when clicked, and follow new messages again', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+      const log = getLog(container);
+      log.scrollTo = vi.fn();
+      scrollTo(log, 200);
+
+      fireEvent.click(jumpButton() as HTMLElement);
+
+      expect(log.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 2000, behavior: 'smooth' });
+      log.scrollTop = 200;
+      act(() => {
+        resizeObserverCallback([], {} as ResizeObserver);
+      });
+      expect(log.scrollTop).toBe(2000);
+    });
+  });
+
   describe('Scroll behavior with content resize', () => {
     it('should set up ResizeObserver on mount', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
       const content = scrollContainer.lastElementChild;
 
       // ResizeObserver should observe the content element
@@ -1407,7 +1691,7 @@ describe('Chat tests', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate content height increase (e.g., image loaded)
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
@@ -1423,13 +1707,15 @@ describe('Chat tests', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate scroll container dimensions
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
       Object.defineProperty(scrollContainer, 'clientHeight', { value: 400, configurable: true });
 
-      // User scrolls up (more than 50px from bottom)
+      // User scrolls up from the bottom (more than 50px from bottom)
+      scrollContainer.scrollTop = 600;
+      fireEvent.scroll(scrollContainer);
       scrollContainer.scrollTop = 400; // distanceFromBottom = 1000 - 400 - 400 = 200 > 50
       fireEvent.scroll(scrollContainer);
 
@@ -1440,6 +1726,27 @@ describe('Chat tests', () => {
 
       // Should NOT scroll to bottom since user scrolled up
       expect(scrollContainer.scrollTop).toBe(scrollTopBeforeResize);
+    });
+
+    it('should keep scrolling to bottom after a scroll anchoring adjustment', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+
+      const { container } = render(<Main />);
+      const scrollContainer = getLog(container);
+
+      Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
+      Object.defineProperty(scrollContainer, 'clientHeight', { value: 400, configurable: true });
+      scrollContainer.scrollTop = 600;
+      fireEvent.scroll(scrollContainer);
+
+      // Content grows (theme change, images); the browser shifts the view down with it, short of the new bottom
+      Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1500, configurable: true });
+      scrollContainer.scrollTop = 900; // distanceFromBottom = 1500 - 900 - 400 = 200 > 50
+      fireEvent.scroll(scrollContainer);
+
+      resizeObserverCallback([], {} as ResizeObserver);
+
+      expect(scrollContainer.scrollTop).toBe(scrollContainer.scrollHeight);
     });
 
     it('should disconnect ResizeObserver on unmount', () => {
@@ -1456,7 +1763,7 @@ describe('Chat tests', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
 
       const { container, rerender } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Simulate scroll container dimensions
       Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
@@ -1678,7 +1985,7 @@ describe('Chat tests', () => {
       });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Mock globalThis.getSelection to return selected text
       const mockGetSelection = vi.spyOn(globalThis, 'getSelection').mockReturnValue({
@@ -1703,7 +2010,7 @@ describe('Chat tests', () => {
       });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       // Mock globalThis.getSelection to return empty selection
       const mockGetSelection = vi.spyOn(globalThis, 'getSelection').mockReturnValue({
@@ -1748,7 +2055,7 @@ describe('Chat tests', () => {
       });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       const mockGetSelection = vi.spyOn(globalThis, 'getSelection').mockReturnValue({
         toString: () => 'selected',
@@ -1771,7 +2078,7 @@ describe('Chat tests', () => {
       });
 
       const { container } = render(<Main />);
-      const scrollContainer = container.firstChild as HTMLDivElement;
+      const scrollContainer = getLog(container);
 
       const mockGetSelection = vi.spyOn(globalThis, 'getSelection').mockReturnValue({
         toString: () => '',
@@ -1786,6 +2093,480 @@ describe('Chat tests', () => {
       expect(stopPropagationSpy).toHaveBeenCalled();
 
       mockGetSelection.mockRestore();
+    });
+  });
+
+  describe('Reactions', () => {
+    const getAddReaction = (container: HTMLElement) => container.querySelector('.sic-msg-actions .sic-msg-react');
+
+    beforeEach(() => {
+      markCapabilitiesAcknowledged(['message-tags']);
+    });
+
+    afterEach(() => {
+      endIrcSession();
+    });
+
+    it('offers to react to a message the server gave a msgid', () => {
+      setupMocks({ messages: [createMessage({ id: 'm1', msgid: 'm1' })] });
+
+      const { container } = render(<Main />);
+
+      expect(getAddReaction(container)).toBeInTheDocument();
+      // Focusable, for a tap to show the actions on touch screens
+      expect(getMessages(container)[0]).toHaveAttribute('tabindex', '-1');
+    });
+
+    it.each([
+      ['a message without a msgid', { messages: [createMessage({ id: 'local' })] }],
+      ['while disconnected', { messages: [createMessage({ id: 'm1', msgid: 'm1' })], isConnected: false }],
+      ['when the server drops reactions', { messages: [createMessage({ id: 'm1', msgid: 'm1' })], clientTagDeny: ['draft/react'] }],
+    ])('does not offer to react to %s', (_case, mocks) => {
+      setupMocks(mocks);
+
+      const { container } = render(<Main />);
+
+      expect(getAddReaction(container)).not.toBeInTheDocument();
+    });
+
+    it('shows the reactions under the message', () => {
+      setupMocks({ messages: [createMessage({ id: 'm1', msgid: 'm1', reactions: [{ emoji: '👍', nicks: ['alice', 'bob'] }] })] });
+
+      const { container } = render(<Main />);
+
+      const reaction = container.querySelector('.sic-msg-content .sic-msg-reactions .sic-reaction');
+      expect(reaction).toHaveTextContent('👍2');
+      expect(reaction).toBeEnabled();
+    });
+
+    it('shows reactions it cannot add to while disconnected', () => {
+      setupMocks({ messages: [createMessage({ id: 'm1', msgid: 'm1', reactions: [{ emoji: '👍', nicks: ['alice'] }] })], isConnected: false });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-reaction')).toBeDisabled();
+    });
+  });
+
+  describe('Deleting messages', () => {
+    const getDeleteButton = (container: HTMLElement) => container.querySelector('.sic-msg-actions .sic-msg-delete-action');
+    const ownMessage = createMessage({ id: 'local', msgid: 'm1', nick: 'me', message: 'oops' });
+    const theirMessage = createMessage({ id: 'local', msgid: 'm1', nick: 'alice', message: 'spam' });
+    const asMember = (flags: string[]) => useUsersStore.setState({
+      users: [{ nick: 'me', ident: '', hostname: '', flags: [], channels: [{ name: '#test', flags, maxPermission: -1 }] } as unknown as User],
+    });
+
+    beforeEach(() => {
+      markCapabilitiesAcknowledged(['message-tags', 'draft/message-redaction']);
+      asMember([]);
+    });
+
+    afterEach(() => {
+      endIrcSession();
+      useUsersStore.setState({ users: [] });
+    });
+
+    it('deletes the user\'s own message once confirmed', () => {
+      const send = vi.spyOn(network, 'ircSendCommand').mockImplementation(() => true);
+      setupMocks({ messages: [ownMessage] });
+
+      const { container } = render(<Main />);
+      fireEvent.click(getDeleteButton(container) as Element);
+      expect(screen.getByTestId('redact-dialog')).toHaveTextContent('oops');
+      expect(send).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('redact-confirm'));
+
+      expect(send).toHaveBeenCalledExactlyOnceWith('REDACT #test m1', { window: '#test' });
+      expect(screen.queryByTestId('redact-dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps a spoiler hidden when asking to delete the message', () => {
+      setupMocks({ messages: [{ ...ownMessage, message: 'it was \x0314,14the butler\x03' }] });
+
+      const { container } = render(<Main />);
+      fireEvent.click(getDeleteButton(container) as Element);
+
+      expect(screen.getByTestId('redact-dialog')).toHaveTextContent('it was ▒▒▒');
+      expect(screen.getByTestId('redact-dialog')).not.toHaveTextContent('butler');
+    });
+
+    it('sends nothing when the deletion is cancelled', () => {
+      const send = vi.spyOn(network, 'ircSendCommand').mockImplementation(() => true);
+      setupMocks({ messages: [ownMessage] });
+
+      const { container } = render(<Main />);
+      fireEvent.click(getDeleteButton(container) as Element);
+      fireEvent.keyDown(screen.getByTestId('redact-dialog'), { key: 'Escape' });
+
+      expect(screen.queryByTestId('redact-dialog')).not.toBeInTheDocument();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('lets a channel operator delete anyone\'s message', () => {
+      asMember(['o']);
+      setupMocks({ messages: [theirMessage] });
+
+      const { container } = render(<Main />);
+
+      expect(getDeleteButton(container)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['someone else\'s message, to a voiced user', ['v'], { messages: [theirMessage] }],
+      ['without the capability', [], { messages: [ownMessage] }, true],
+      ['a message without a msgid', [], { messages: [{ ...ownMessage, msgid: undefined }] }],
+      ['an encrypted message', [], { messages: [{ ...ownMessage, e2ee: 'ok' as const }] }],
+      ['a notice', [], { messages: [{ ...ownMessage, category: MessageCategory.notice }] }],
+      ['in Status', [], { messages: [{ ...ownMessage, target: STATUS_CHANNEL }], currentChannelName: STATUS_CHANNEL }],
+    ])('does not offer to delete %s', (_case, flags, mocks, withoutCapability = false) => {
+      if (withoutCapability) {
+        endIrcSession();
+      }
+      asMember(flags);
+      setupMocks(mocks);
+
+      const { container } = render(<Main />);
+
+      expect(getDeleteButton(container)).not.toBeInTheDocument();
+    });
+
+    it('shows a deleted message as one, without its text, actions or previews', () => {
+      setupMocks({ messages: [{ ...ownMessage, message: '', redacted: true }] });
+
+      const { container } = render(<Main />);
+
+      const row = getMessages(container)[0];
+      expect(row).toHaveAttribute('data-redacted');
+      expect(row?.querySelector('.sic-msg-body .sic-msg-redacted')).toBeInTheDocument();
+      expect(row?.querySelector('.sic-msg-actions')).not.toBeInTheDocument();
+      expect(row?.querySelector('.sic-msg-embeds')).not.toBeInTheDocument();
+    });
+
+    it('shows a reply to a deleted message as answering a deleted one', () => {
+      setupMocks({
+        messages: [
+          { ...theirMessage, message: '', redacted: true },
+          createMessage({ id: 'r1', msgid: 'r1', nick: 'bob', replyTo: 'm1', message: 'lol' }),
+        ],
+      });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-reply-text')?.textContent).not.toBe('');
+      expect(container.querySelector('.sic-msg-reply-text')?.textContent).toBe(getMessages(container)[0]?.querySelector('.sic-msg-redacted')?.textContent);
+    });
+  });
+
+  describe('Replies', () => {
+    const getReplyButton = (container: HTMLElement) => container.querySelector('.sic-msg-actions .sic-msg-reply-action');
+
+    beforeEach(() => {
+      clearAllReplies();
+      useE2eeStore.setState({ sessions: {} });
+    });
+
+    it('offers to reply, on a server without message tags too', () => {
+      const message = createMessage({ id: 'local', nick: 'alice' });
+      setupMocks({ messages: [message] });
+
+      const { container } = render(<Main />);
+      fireEvent.click(getReplyButton(container) as Element);
+
+      expect(getReplyTo('#test')).toBe(message);
+      expect(getMessages(container)[0]).toHaveAttribute('tabindex', '-1');
+    });
+
+    it.each([
+      ['while disconnected', { messages: [createMessage({ id: '1' })], isConnected: false }],
+      ['to a notice', { messages: [createMessage({ id: '1', category: MessageCategory.notice })] }],
+      ['to a system message', { messages: [createMessage({ id: '1', system: true })] }],
+      ['to an encrypted message', { messages: [createMessage({ id: '1', e2ee: 'ok' })] }],
+      ['in Status', { messages: [createMessage({ id: '1', target: STATUS_CHANNEL })], currentChannelName: STATUS_CHANNEL }],
+    ])('does not offer to reply %s', (_case, mocks) => {
+      setupMocks(mocks);
+
+      const { container } = render(<Main />);
+
+      expect(getReplyButton(container)).not.toBeInTheDocument();
+      expect(getMessages(container)[0]).not.toHaveAttribute('tabindex');
+    });
+
+    it('does not offer to reply in an encrypted conversation', () => {
+      useE2eeStore.setState({ sessions: { [getSessionKey('bob')]: { state: E2eeState.active } as E2eeSession } });
+      setupMocks({ messages: [createMessage({ id: '1', target: 'bob' })], currentChannelName: 'bob' });
+
+      const { container } = render(<Main />);
+
+      expect(getReplyButton(container)).not.toBeInTheDocument();
+    });
+
+    it('shows what a reply answers above it, with its own header', () => {
+      setupMocks({
+        messages: [
+          createMessage({ id: 'm1', msgid: 'm1', nick: createUserNick({ nick: 'alice' }), message: 'the \x02question\x02' }),
+          createMessage({ id: 'm2', msgid: 'm2', nick: createUserNick({ nick: 'alice' }), message: 'the answer', replyTo: 'm1' }),
+        ],
+      });
+
+      const { container } = render(<Main />);
+
+      const reply = getMessages(container)[1];
+      expect(reply?.querySelector('.sic-msg-content > .sic-msg-reply')).toHaveTextContent('alicethe question');
+      expect(reply).not.toHaveAttribute('data-grouped');
+      expect(reply).toHaveAttribute('data-reply');
+      expect(getMessages(container)[0]).not.toHaveAttribute('data-reply');
+    });
+
+    it('keeps a spoiler hidden in what a reply answers', () => {
+      setupMocks({
+        messages: [
+          createMessage({ id: 'm1', msgid: 'm1', message: 'it was \x0314,14the butler\x03' }),
+          createMessage({ id: 'm2', msgid: 'm2', message: 'no way', replyTo: 'm1' }),
+        ],
+      });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-reply .sic-msg-reply-text')).toHaveTextContent(/^it was ▒▒▒$/);
+    });
+
+    it('says when the message replied to is not shown', () => {
+      setupMocks({ messages: [createMessage({ id: 'm2', msgid: 'm2', message: 'the answer', replyTo: 'gone' })] });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-reply .sic-msg-reply-text')).toBeInTheDocument();
+      expect(container.querySelector('.sic-msg-reply .sic-msg-reply-nick')).not.toBeInTheDocument();
+    });
+
+    it('goes to the message replied to, and marks it a moment', () => {
+      vi.useFakeTimers();
+      setupMocks({
+        messages: [
+          createMessage({ id: 'm1', msgid: 'm1', message: 'the question' }),
+          createMessage({ id: 'm2', msgid: 'm2', message: 'the answer', replyTo: 'm1' }),
+        ],
+      });
+      const { container } = render(<Main />);
+      const original = getMessages(container)[0] as HTMLElement;
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+
+      fireEvent.click(container.querySelector('.sic-msg-reply') as Element);
+
+      expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([original]);
+      expect(original).toHaveAttribute('data-shown');
+      vi.advanceTimersByTime(2000);
+      expect(original).not.toHaveAttribute('data-shown');
+      vi.useRealTimers();
+    });
+
+    it('pages back through history for a message not shown, and goes to it once it is', () => {
+      const requestOlderHistory = vi.spyOn(chatHistoryFile, 'requestOlderHistory').mockImplementation(() => true);
+      const reply = createMessage({ id: 'm2', msgid: 'm2', message: 'the answer', replyTo: 'm1', time: '2024-01-01T12:05:00Z' });
+      setupMocks({ messages: [reply] });
+      const { container, rerender } = render(<Main />);
+
+      fireEvent.click(container.querySelector('.sic-msg-reply') as Element);
+      expect(requestOlderHistory).toHaveBeenCalledExactlyOnceWith('#test');
+
+      // A page without it: on to the next
+      const older = createMessage({ id: 'm0', msgid: 'm0', message: 'older', time: '2024-01-01T12:00:00Z' });
+      setupMocks({ messages: [older, reply] });
+      rerender(<Main />);
+      expect(requestOlderHistory).toHaveBeenCalledTimes(2);
+
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+      setupMocks({ messages: [older, createMessage({ id: 'm1', msgid: 'm1', message: 'the question', time: '2024-01-01T12:01:00Z' }), reply] });
+      rerender(<Main />);
+
+      expect(requestOlderHistory).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([getMessages(container)[1]]);
+    });
+
+    it('stops looking once history has no more', () => {
+      const requestOlderHistory = vi.spyOn(chatHistoryFile, 'requestOlderHistory').mockImplementation(() => false);
+      const reply = createMessage({ id: 'm2', msgid: 'm2', message: 'the answer', replyTo: 'm1' });
+      setupMocks({ messages: [reply] });
+      const { container, rerender } = render(<Main />);
+
+      fireEvent.click(container.querySelector('.sic-msg-reply') as Element);
+      setupMocks({ messages: [reply, createMessage({ id: 'm3', message: 'later' })] });
+      rerender(<Main />);
+
+      expect(requestOlderHistory).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows a line written as a quote as one, without its marker', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: '> <alice> the question' })] });
+
+      const { container } = render(<Main />);
+
+      expect(getMessages(container)[0]).toHaveAttribute('data-quote');
+      expect(getBody(container)).toHaveTextContent(/^<alice> the question$/);
+    });
+
+    it('shows the quoted lines of a multiline message as quotes, the other lines as they are', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: '> <alice> the question\n> and more\nthe answer' })] });
+
+      const { container } = render(<Main />);
+
+      expect(getMessages(container)[0]).not.toHaveAttribute('data-quote');
+      const quotes = container.querySelectorAll('.sic-msg-body .sic-msg-quote');
+      expect(quotes).toHaveLength(1);
+      expect(quotes[0]?.textContent).toBe('<alice> the question\nand more');
+      expect(getBody(container)?.textContent).toBe('<alice> the question\nand more\nthe answer');
+    });
+
+    it('does not quote a multiline message without quoted lines', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: 'one\n>two' })] });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-quote')).not.toBeInTheDocument();
+      expect(getBody(container)?.textContent).toBe('one\n>two');
+    });
+
+    it('does not quote lines of a notice from the server', () => {
+      setupMocks({ messages: [createMessage({ id: '1', message: '> one\n> two', category: MessageCategory.info })] });
+
+      const { container } = render(<Main />);
+
+      expect(container.querySelector('.sic-msg-quote')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Going to a message', () => {
+    const messages = [createMessage({ id: 'm1', message: 'found it' }), createMessage({ id: 'm2', message: 'later' })];
+
+    afterEach(() => {
+      useGoToMessageStore.setState({ sought: undefined });
+    });
+
+    it('goes to the message once its window shows, and marks it a moment', () => {
+      vi.useFakeTimers();
+      setupMocks({ messages });
+      const { container } = render(<Main />);
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+
+      act(() => {
+        useGoToMessageStore.setState({ sought: { channelName: '#TEST', messageId: 'm1' } });
+      });
+
+      const found = getMessages(container)[0];
+      expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([found]);
+      expect(found).toHaveAttribute('data-shown');
+      expect(useGoToMessageStore.getState().sought).toBeUndefined();
+      vi.advanceTimersByTime(2000);
+      expect(found).not.toHaveAttribute('data-shown');
+      vi.useRealTimers();
+    });
+
+    it('keeps the view on the message as new ones arrive', () => {
+      setupMocks({ messages });
+      const { container, rerender } = render(<Main />);
+      const log = getLog(container);
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 500 });
+      // Where scrolling to the message lands, far above the bottom
+      vi.mocked(Element.prototype.scrollIntoView).mockImplementation(() => { log.scrollTop = 600; });
+
+      act(() => {
+        useGoToMessageStore.setState({ sought: { channelName: '#test', messageId: 'm1' } });
+      });
+      setupMocks({ messages: [...messages, createMessage({ id: 'm3', message: 'newer' })] });
+      rerender(<Main />);
+      act(() => {
+        resizeObserverCallback([], {} as ResizeObserver);
+      });
+
+      expect(log.scrollTop).toBe(600);
+      vi.mocked(Element.prototype.scrollIntoView).mockReset();
+    });
+
+    it('waits while another window shows', () => {
+      useGoToMessageStore.setState({ sought: { channelName: '#other', messageId: 'm1' } });
+      setupMocks({ messages });
+
+      render(<Main />);
+
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+      expect(useGoToMessageStore.getState().sought).toEqual({ channelName: '#other', messageId: 'm1' });
+    });
+
+    it('stops looking for a message the window no longer holds', () => {
+      useGoToMessageStore.setState({ sought: { channelName: '#test', messageId: 'dropped' } });
+      setupMocks({ messages });
+
+      const { container } = render(<Main />);
+
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-shown]')).not.toBeInTheDocument();
+      expect(useGoToMessageStore.getState().sought).toBeUndefined();
+    });
+  });
+
+  describe('New messages line', () => {
+    const unreadChat = [
+      createMessage({ id: 'seen', message: 'Already read', nick: createUserNick({ nick: 'User1' }) }),
+      createMessage({ id: 'unseen', message: 'Not read yet', nick: createUserNick({ nick: 'User1' }), time: '2024-01-01T12:01:00Z' }),
+    ];
+    const getLine = (container: HTMLElement) => container.querySelector<HTMLElement>('.sic-new-messages-line');
+    const placeLine = (container: HTMLElement, lineTop: number): void => {
+      vi.spyOn(getLog(container), 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { top: this.classList.contains('sic-new-messages-line') ? lineTop : 0 } as DOMRect;
+      });
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should show the line right above the first message not read yet, with its header', () => {
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+
+      const { container } = render(<Main />);
+
+      const row = container.querySelector('[data-message-id="unseen"]');
+      expect(getLine(container)?.parentElement).toBe(row);
+      expect(getLine(container)?.textContent).toBe(i18next.t('main.chat.newMessages'));
+      expect(row?.querySelector('.sic-msg')?.getAttribute('data-grouped')).not.toBe('true');
+    });
+
+    it('should show no line when every message was read', () => {
+      setupMocks({ messages: unreadChat });
+
+      const { container } = render(<Main />);
+
+      expect(getLine(container)).toBeNull();
+    });
+
+    it('should open at the line when the new messages fill more than the screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, -500);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+      expect(scrollIntoView.mock.contexts[0]).toBe(getLine(container));
+    });
+
+    it('should stay at the newest messages when the line is on screen', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      placeLine(container, 100);
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(scrollIntoView).not.toHaveBeenCalled();
     });
   });
 

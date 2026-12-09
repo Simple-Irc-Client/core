@@ -1,23 +1,18 @@
-/**
- * Friends List Store (persisted)
- *
- * Holds the user's friend nicks, keyed per IRC network (same key as
- * serverPasswords: Server.network). This is the durable list; runtime
- * online/offline status lives in the monitor store and is re-derived by
- * re-subscribing (MONITOR/WATCH) after every registration.
- */
+// Persisted per network; online status lives in the monitor store
 
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
+import { isSameName } from '@features/settings/store/settings';
 
 interface FriendsStore {
-  /** Friend nicks per network, in insertion order, display case preserved */
+  /** Insertion order, display case */
   friendsByNetwork: Record<string, string[]>;
 
-  /** Add nick to a network's friends list (case-insensitive dedupe) */
+  /** Dedupes per the server's CASEMAPPING */
   addFriend: (network: string, nick: string) => void;
-  /** Remove nick from a network's friends list */
   removeFriend: (network: string, nick: string) => void;
+  /** Keeps list order */
+  renameFriend: (network: string, oldNick: string, newNick: string) => void;
 }
 
 export const useFriendsStore = create<FriendsStore>()(
@@ -29,7 +24,7 @@ export const useFriendsStore = create<FriendsStore>()(
         addFriend: (network: string, nick: string): void => {
           set((state) => {
             const friends = state.friendsByNetwork[network] ?? [];
-            if (friends.some((friend) => friend.toLowerCase() === nick.toLowerCase())) {
+            if (friends.some((friend) => isSameName(friend, nick))) {
               return state;
             }
             return { friendsByNetwork: { ...state.friendsByNetwork, [network]: [...friends, nick] } };
@@ -42,7 +37,7 @@ export const useFriendsStore = create<FriendsStore>()(
             if (friends === undefined) {
               return state;
             }
-            const remaining = friends.filter((friend) => friend.toLowerCase() !== nick.toLowerCase());
+            const remaining = friends.filter((friend) => !isSameName(friend, nick));
             if (remaining.length === friends.length) {
               return state;
             }
@@ -50,6 +45,22 @@ export const useFriendsStore = create<FriendsStore>()(
               return { friendsByNetwork: Object.fromEntries(Object.entries(state.friendsByNetwork).filter(([key]) => key !== network)) };
             }
             return { friendsByNetwork: { ...state.friendsByNetwork, [network]: remaining } };
+          });
+        },
+
+        renameFriend: (network: string, oldNick: string, newNick: string): void => {
+          set((state) => {
+            const friends = state.friendsByNetwork[network];
+            if (friends === undefined) {
+              return state;
+            }
+            const index = friends.findIndex((friend) => isSameName(friend, oldNick));
+            if (index === -1) {
+              return state;
+            }
+            const renamed = [...friends];
+            renamed[index] = newNick;
+            return { friendsByNetwork: { ...state.friendsByNetwork, [network]: renamed } };
           });
         },
       }),
@@ -61,12 +72,10 @@ export const useFriendsStore = create<FriendsStore>()(
   ),
 );
 
-// Helper functions for external use
-
 export const getFriendsForNetwork = (network: string): string[] => {
   return useFriendsStore.getState().friendsByNetwork[network] ?? [];
 };
 
 export const isFriendOnNetwork = (network: string, nick: string): boolean => {
-  return getFriendsForNetwork(network).some((friend) => friend.toLowerCase() === nick.toLowerCase());
+  return getFriendsForNetwork(network).some((friend) => isSameName(friend, nick));
 };
