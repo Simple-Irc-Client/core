@@ -15,6 +15,7 @@ import { getConnectedTime, getCurrentChannelName, getCurrentNick, getEncryptedPa
 import { setUserBot } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 // @draft/bot;msgid=mcOQVkbTRyuCcC0Rso27IB;time=2023-02-22T00:20:59.308Z :Pomocnik!pomocny@bot:kanalowy.pomocnik NOTICE mero-test :[#religie] Dla trolli są inne kanały...
 // :insomnia.pirc.pl NOTICE SIC-test :You have to be connected for at least 20 seconds before being able to /LIST, please ignore the fake output above
@@ -62,7 +63,7 @@ export const onNotice = (ctx: IrcContext): void => {
     return;
   }
 
-  const message = ctx.trailing();
+  let message = ctx.trailing();
 
   const { nick } = parseNick(ctx.sender, getUserModes());
 
@@ -163,6 +164,14 @@ export const onNotice = (ctx: IrcContext): void => {
     });
     return;
   }
+
+  // Scripts run after the NickServ/LIST/Alis/CTCP state machines above so a
+  // vetoing script cannot break auto-auth or /LIST timing
+  const scriptResult = runScriptHook({ type: 'notice', nick, target, text: message, tags: ctx.tags });
+  if (scriptResult.blocked) {
+    return;
+  }
+  message = scriptResult.text ?? message;
 
   // Server notices (sender has no '!' — it's a server hostname, not a user)
   // route to Status to avoid flooding the current channel during connection/reconnection

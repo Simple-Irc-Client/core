@@ -11,6 +11,7 @@ import { addIgnore, getIgnoreMasks, removeIgnore, toIgnoreMask } from '@features
 import { forgetWantedNick } from '@features/nickRegain/nickRegain';
 import { newPingToken, trackPing } from '@features/ping/ping';
 import { serviceMessage } from '@/network/irc/services';
+import { hasScriptCommand, dispatchScriptCommand } from '@features/scripts/runtime/commandRegistry';
 
 export const generalCommands = [
   '/amsg', '/all', '/away', '/help', '/join', '/logout', '/quit', '/raw', '/quote', '/msg',
@@ -35,6 +36,14 @@ export const parseMessageToCommand = (channel: string, message: string): string 
   const line = message.split(' ');
 
   const command = line.shift()?.toLowerCase();
+
+  // Script-registered commands take precedence (collisions with builtins are
+  // rejected at registration). '' is the established "handled, send nothing"
+  // result — ircSendRawMessage ignores empty payloads.
+  if (command !== undefined && hasScriptCommand(command)) {
+    dispatchScriptCommand(command, line.join(' '), channel);
+    return '';
+  }
 
   switch (command) {
     case 'amsg':

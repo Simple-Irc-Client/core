@@ -21,7 +21,7 @@ const pwa = VitePWA({
   // registers unconditionally, which throws inside Tauri (tauri://localhost).
   injectRegister: false,
   workbox: {
-    globPatterns: ["**/*.{js,css,html,svg,ico,png,webp,woff2}"],
+    globPatterns: ["**/*.{js,css,html,svg,ico,png,webp,woff2,wasm}"],
     globIgnores: ["**/*.map"],
     // The worker's maps would come after the Sentry upload removed the app's, and be deployed
     sourcemap: false,
@@ -87,6 +87,13 @@ export default defineConfig(({ command, mode }) => {
       server: process.env.SIC_E2E === '1'
         ? { host: true, hmr: false, watch: null }
         : { host: true, hmr: true },
+      optimizeDeps: {
+        // The script engine is loaded lazily; if these deps are discovered at
+        // that first dynamic import, Vite re-optimizes and full-page-reloads,
+        // dropping the live IRC connection. Exclude serves them as native ESM
+        // (include would break the variant's import.meta.url wasm resolution).
+        exclude: ["quickjs-emscripten-core", "@jitl/quickjs-wasmfile-release-sync"],
+      },
     }
   } else {
     // Public address of a hosted web chat (e.g. in .env.gateway); without it the build gets no canonical URL or llms.txt.

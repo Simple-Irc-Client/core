@@ -9,6 +9,7 @@ import { getCurrentChannelName, getCurrentNick, getUserModes, isSameName, setCur
 import { getUser, getUserChannels, setRemoveUser } from '@features/users/store/users';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 const ERR_NOTONCHANNEL = '442';
 
@@ -26,6 +27,8 @@ export const onPart = (ctx: IrcContext): void => {
   channel = ctx.stripColon(channel);
 
   const { nick } = parseNick(ctx.sender, getUserModes());
+
+  runScriptHook({ type: 'part', nick, channel, reason });
 
   addMessage(ctx, {
     id: ctx.tags.msgid ?? uuidv4(),

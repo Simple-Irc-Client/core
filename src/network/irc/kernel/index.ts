@@ -18,6 +18,7 @@ import { clearMonitorList } from '@features/monitor/store/monitor';
 import { redactSensitiveIrc } from '@shared/lib/utils';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 export interface IrcEvent {
   type: string;
@@ -82,6 +83,12 @@ export class Kernel {
         category: MessageCategory.info,
         color: MessageColor.serverFrom,
       });
+    }
+
+    // Before the batch check so scripts see exactly one 'raw' per wire line
+    // (batched messages replay through the semantic handlers, not through here)
+    if (runScriptHook({ type: 'raw', line: this.eventLine }).blocked) {
+      return;
     }
 
     const { tags, sender, command, line } = ctx;

@@ -34,7 +34,7 @@ test.describe('Profile settings', () => {
     await expect(page.getByRole('heading', { name: 'Profile Settings' })).toBeVisible();
 
     // Opens on the Profile tab, with the others one click away
-    await expect(page.getByRole('tab')).toHaveText(['Profile', 'Appearance', 'Notifications', 'Privacy']);
+    await expect(page.getByRole('tab')).toHaveText(['Profile', 'Appearance', 'Notifications', 'Privacy', 'Scripts']);
     await expect(page.getByRole('tab', { name: 'Profile' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByLabel('Nickname')).toBeVisible();
   });
@@ -48,7 +48,7 @@ test.describe('Profile settings', () => {
     });
     const first = await measure();
 
-    for (const tab of ['Profile', 'Appearance', 'Notifications', 'Privacy']) {
+    for (const tab of ['Profile', 'Appearance', 'Notifications', 'Privacy', 'Scripts']) {
       await page.getByRole('tab', { name: tab }).click();
       expect(await measure()).toEqual({ height: first.height, overflow: 0 });
     }

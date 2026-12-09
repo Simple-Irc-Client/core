@@ -22,7 +22,7 @@ const getServerStorageKey = (baseName: string): string => {
   return baseName;
 };
 
-const idbStorage: StateStorage = {
+export const globalIdbStorage: StateStorage = {
   // A failed read rejects: reporting "nothing stored" would let the next write replace what is there
   getItem: async (name: string): Promise<string | null> => (await get(name)) ?? null,
   setItem: async (name: string, value: string): Promise<void> => {
@@ -76,7 +76,7 @@ export const createServerScopedStorage = <S>(): ServerScopedStorage<S> => {
     pendingValue = null;
   };
 
-  // Fire-and-forget: it also runs during page teardown, and idbStorage.setItem never rejects
+  // Fire-and-forget: it also runs during page teardown, and globalIdbStorage.setItem never rejects
   const flush = (): void => {
     const key = pendingKey;
     const value = pendingValue;
@@ -95,7 +95,7 @@ export const createServerScopedStorage = <S>(): ServerScopedStorage<S> => {
       return;
     }
 
-    void idbStorage.setItem(key, encoded);
+    void globalIdbStorage.setItem(key, encoded);
   };
 
   // Flush pending writes on hide/pagehide: closed or discarded tabs may never get `unload`
@@ -128,7 +128,7 @@ export const createServerScopedStorage = <S>(): ServerScopedStorage<S> => {
     },
     getItem: async (name: string): Promise<StorageValue<S> | null> => {
       const key = getServerStorageKey(name);
-      const raw = await idbStorage.getItem(key);
+      const raw = await globalIdbStorage.getItem(key);
       loaded = { name, key };
       if (raw === null) {
         return null;
@@ -161,7 +161,7 @@ export const createServerScopedStorage = <S>(): ServerScopedStorage<S> => {
     removeItem: async (name: string): Promise<void> => {
       // A queued write would otherwise resurrect what was just removed
       cancelPendingWrite();
-      await idbStorage.removeItem(getServerStorageKey(name));
+      await globalIdbStorage.removeItem(getServerStorageKey(name));
     },
   };
 };

@@ -14,6 +14,7 @@ import { getUserChannels, setRenameUser } from '@features/users/store/users';
 import { isValidNick } from '@shared/lib/utils';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 const ERR_NONICKNAMEGIVEN = '431';
 const ERR_ERRONEUSNICKNAME = '432';
@@ -37,6 +38,8 @@ export const onNick = (ctx: IrcContext): void => {
   if (!isValidNick(newNick, getNickLenLimit())) {
     return;
   }
+
+  runScriptHook({ type: 'nick', oldNick, newNick });
 
   if (ctx.history !== undefined) {
     showReply(ctx, {

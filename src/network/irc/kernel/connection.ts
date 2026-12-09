@@ -21,6 +21,7 @@ import { clearMonitorList } from '@features/monitor/store/monitor';
 import { getCurrentChannelName, getCurrentNick, getIsWizardCompleted, getServer, isSameName, setConnectedTime, setCurrentChannelName, setIsConnected, setIsConnecting, setLagMs, setWizardProgress } from '@features/settings/store/settings';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 // Transport errors (TLS failure, refused): 'close' that follows only says "Disconnected"
 export const handleError = (eventLine: string): void => {
@@ -104,6 +105,8 @@ export const handleConnected = (): void => {
       ircJoinChannels(channels);
     }
   }
+
+  runScriptHook({ type: 'connect' });
 };
 
 const GATEWAY_HELLO = /^:sic-gateway (SESSION|RESUMED) (\S+)$/;
@@ -211,6 +214,8 @@ export const handleDisconnected = (): void => {
     category: MessageCategory.info,
     color: MessageColor.info,
   });
+
+  runScriptHook({ type: 'disconnect' });
 
   reconnectUnlessServerClosed();
 };

@@ -13,6 +13,7 @@ import { getCurrentNick, getUserModes, isSameName, setCurrentChannelName } from 
 import { getUser, setAddUser } from '@features/users/store/users';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { runScriptHook } from '@features/scripts/hook';
 
 const RPL_CHANNEL_URL = '328';
 const ERR_NOSUCHCHANNEL = '403';
@@ -40,6 +41,8 @@ export const onJoin = (ctx: IrcContext): void => {
   }
 
   channel = ctx.stripColon(channel);
+
+  runScriptHook({ type: 'join', nick, channel });
 
   const message = {
     id: ctx.tags.msgid ?? uuidv4(),

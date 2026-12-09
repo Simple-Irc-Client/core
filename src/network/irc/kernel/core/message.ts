@@ -13,6 +13,7 @@ import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
 import { announceHighlight, isHighlight, isOutsideEncryption, mentionsMe, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
 import { handleCtcp } from './ctcp';
+import { runScriptHook } from '@features/scripts/hook';
 
 // @batch=UEaMMV4PXL3ymLItBEAhBO;msgid=498xEffzvc3SBMJsRPQ5Iq;time=2023-02-12T02:06:12.210Z :SIC-test2!~mero@D6D788C7.623ED634.C8132F93.IP PRIVMSG #sic :test 1
 // @msgid=HPS1IK0ruo8t691kVDRtFl;time=2023-02-12T02:11:26.770Z :SIC-test2!~mero@D6D788C7.623ED634.C8132F93.IP PRIVMSG #sic :test 4
@@ -23,7 +24,7 @@ export const onPrivMsg = (ctx: IrcContext): void => {
   const myNick = getCurrentNick();
 
   const target = ctx.line.shift();
-  const message = ctx.trailing();
+  let message = ctx.trailing();
   const { nick } = parseNick(ctx.sender, serverUserModes);
 
   if (target === undefined) {
@@ -43,6 +44,14 @@ export const onPrivMsg = (ctx: IrcContext): void => {
     handleCtcp(ctx, nick, target, message);
     return;
   }
+
+  // Scripts run before any side effect, so a blocked message never reaches
+  // the channel, unread counters, mentions, or notifications
+  const scriptResult = runScriptHook({ type: 'message', nick, target, text: message, self: isSameName(nick, myNick), tags: ctx.tags });
+  if (scriptResult.blocked) {
+    return;
+  }
+  message = scriptResult.text ?? message;
 
   const conversation = resolveConversation(nick, target, myNick);
 

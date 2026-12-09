@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bell, Palette, Shield, User as UserIcon, type LucideIcon } from 'lucide-react';
+import { Bell, FileCode, Palette, Shield, User as UserIcon, type LucideIcon } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -13,8 +13,9 @@ import ProfileTab from './tabs/ProfileTab';
 import AppearanceTab from './tabs/AppearanceTab';
 import NotificationsTab from './tabs/NotificationsTab';
 import PrivacyTab from './tabs/PrivacyTab';
+import ScriptsSettings from '@features/scripts/components/ScriptsSettings';
 
-type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy';
+type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy' | 'scripts';
 
 const TAB_PANEL = 'mt-2 [grid-area:1/1] data-[state=inactive]:invisible';
 
@@ -23,6 +24,7 @@ const TABS: { value: ProfileSettingsTab; label: string; Icon: LucideIcon }[] = [
   { value: 'appearance', label: 'profileSettings.tabs.appearance', Icon: Palette },
   { value: 'notifications', label: 'profileSettings.tabs.notifications', Icon: Bell },
   { value: 'privacy', label: 'profileSettings.tabs.privacy', Icon: Shield },
+  { value: 'scripts', label: 'profileSettings.tabs.scripts', Icon: FileCode },
 ];
 
 interface ProfileSettingsProps {
@@ -46,7 +48,7 @@ const ProfileSettings = ({ open, onOpenChange, currentNick }: ProfileSettingsPro
               <DialogDescription>{t('profileSettings.description')}</DialogDescription>
             </DialogHeader>
             <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as ProfileSettingsTab)} className="min-w-0">
-              <TabsList className="grid h-auto w-full grid-cols-4">
+              <TabsList className="grid h-auto w-full grid-cols-5">
                 {TABS.map(({ value, label, Icon }) => (
                   <TabsTrigger key={value} value={value} className="flex-col gap-1 px-1 text-xs sm:flex-row sm:gap-2 sm:text-sm" data-testid={`profile-tab-${value}`}>
                     <Icon className="h-4 w-4 shrink-0" />
@@ -68,6 +70,9 @@ const ProfileSettings = ({ open, onOpenChange, currentNick }: ProfileSettingsPro
                 </TabsContent>
                 <TabsContent forceMount value="privacy" className={TAB_PANEL}>
                   <PrivacyTab />
+                </TabsContent>
+                <TabsContent forceMount value="scripts" className={TAB_PANEL}>
+                  <ScriptsSettings />
                 </TabsContent>
               </div>
             </Tabs>

@@ -1,9 +1,10 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { isSameName } from '@features/settings/store/settings';
 import { ChannelCategory, type User } from '@shared/types';
 import { channelCommands, generalCommands } from '@/network/irc/command';
 import { getChannelListSortedByAZ } from '@features/channels/store/channelList';
 import { useUsersStore } from '@features/users/store/users';
+import { getScriptCommandNames, subscribeScriptCommands } from '@features/scripts/runtime/commandRegistry';
 
 /** The word being typed: everything after the last whitespace */
 const lastWord = (text: string): string => /\S*$/.exec(text)?.[0] ?? '';
@@ -27,10 +28,12 @@ export const useAutocomplete = (channelName: string, channelCategory: ChannelCat
   const typed = useRef('');
   const matchIndex = useRef(-1);
 
+  const scriptCommands = useSyncExternalStore(subscribeScriptCommands, getScriptCommandNames);
+
   const commands = useMemo(() => {
     const available = channelCategory === ChannelCategory.channel || channelCategory === ChannelCategory.priv ? generalCommands.concat(channelCommands) : generalCommands;
-    return [...available].sort(byLowerCase);
-  }, [channelCategory]);
+    return available.concat(scriptCommands).sort(byLowerCase);
+  }, [channelCategory, scriptCommands]);
 
   const channels = useMemo(() => getChannelListSortedByAZ(), []);
 

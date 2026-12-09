@@ -255,7 +255,7 @@ export const reachWizardChannelStep = async (page: Page, nick: string, login?: S
   await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
 };
 
-export type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy';
+export type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy' | 'scripts';
 
 /** The dialog reopens on the last tab used, so a test always names the one it needs */
 export const openProfileSettings = async (page: Page, tab: ProfileSettingsTab): Promise<void> => {
