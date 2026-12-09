@@ -2,11 +2,11 @@
  * @vitest-environment node
  */
 import { describe, expect, it, vi } from 'vitest';
+import * as networksStore from '@features/networks/store/networks';
 import { Kernel } from '@/network/irc/kernel';
 import * as channelsFile from '@features/channels/store/channels';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
-import * as settingsFile from '@features/settings/store/settings';
 import { trackPing } from '@features/ping/ping';
 
 describe('kernel core/user/ping', () => {
@@ -39,7 +39,7 @@ describe('kernel core/user/ping', () => {
 
     const pingAsked = (token: number, window: string) => {
       const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
-      vi.spyOn(settingsFile, 'getCurrentNick').mockReturnValue('me');
+      vi.spyOn(networksStore, 'getCurrentNick').mockReturnValue('me');
       vi.spyOn(Date, 'now').mockReturnValue(token + 42);
       trackPing(String(token), window);
       return mockSetAddMessage;

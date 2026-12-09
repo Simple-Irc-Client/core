@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard, projectTag } from '../helpers';
+import { connectViaWizard, projectTag, readPersistedSession } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
 
 let page: Page;
@@ -13,7 +13,7 @@ const userMenuNick = () => page.getByTestId('user-menu-nick');
 const PHONE_VIEWPORT = { width: 360, height: 740 };
 // Room for a few words beside the user menu and the pickers
 const MIN_PHONE_INPUT_WIDTH = 120;
-const persistedNick = (): Promise<string | undefined> => page.evaluate(() => JSON.parse(localStorage.getItem('sic-settings') ?? '{}').state?.nick);
+const persistedNick = async (): Promise<string | undefined> => (await readPersistedSession(page))?.nick;
 
 /** Resolves once the server has no one on `nick` any more */
 const waitUntilFree = async (nick: string): Promise<void> => {

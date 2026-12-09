@@ -3,7 +3,7 @@ import { getReadMarker, markRead, setReadMarker } from '@/network/irc/readMarker
 import { existChannel, getMessages, setUnreadMessages } from '@features/channels/store/channels';
 import { isUnreadCandidate } from '@features/chat/newMessages';
 import { isWatching } from '@features/chat/watching';
-import { getCurrentNick } from '@features/settings/store/settings';
+import { getCurrentNick } from '@features/networks/store/networks';
 
 /** Unread state follows the marker, which another client of ours may have moved */
 export const applyReadMarker = (target: string): void => {

@@ -5,13 +5,13 @@ import { defineSessionState } from '@/network/irc/session';
 import { showNumericReply, translateKnownText } from '@/network/irc/kernel/unhandled';
 import {
   getAlisMode,
+  getChannelListCount,
   getListDeprecated,
   setAddChannelToList,
   setAlisMode,
   setChannelListClear,
   setChannelListFinished,
   setChannelListRefused,
-  useChannelListStore,
 } from '@features/channels/store/channelList';
 
 const RPL_TRYAGAIN = '263';
@@ -56,7 +56,7 @@ export const onRaw323 = (): void => {
   if (getAlisMode()) { return; }
 
   // Deprecated LIST with too few results: fall back to Alis
-  if (getListDeprecated() && useChannelListStore.getState().channels.length < 10) {
+  if (getListDeprecated() && getChannelListCount() < 10) {
     setChannelListClear();
     setAlisMode(true);
     ircSendAlisListRequest();

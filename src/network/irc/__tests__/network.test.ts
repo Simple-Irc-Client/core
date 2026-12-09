@@ -84,15 +84,19 @@ const mockGetLineLenLimit = vi.fn();
 const mockGetIsWizardCompleted = vi.fn();
 const mockGetNetworkName = vi.fn();
 vi.mock('@features/settings/store/settings', () => ({
+  getIsWizardCompleted: () => mockGetIsWizardCompleted(),
+  getEncryptedPassword: () => mockGetEncryptedPassword(),
+  getPasswordNick: () => mockGetPasswordNick(),
+}));
+
+vi.mock('@features/networks/store/networks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@features/networks/store/networks')>()),
   getServer: () => mockGetServer(),
   getNetworkName: () => mockGetNetworkName(),
   getCurrentNick: () => mockGetCurrentNick(),
-  getIsWizardCompleted: () => mockGetIsWizardCompleted(),
   setNick: (val: string) => mockSetNick(val),
   setIsConnected: (val: boolean) => mockSetIsConnecting(val),
   setIsConnecting: (val: boolean) => mockSetIsConnecting(val),
-  getEncryptedPassword: () => mockGetEncryptedPassword(),
-  getPasswordNick: () => mockGetPasswordNick(),
   getLineLenLimit: () => mockGetLineLenLimit(),
   getCurrentChannelName: () => '#current',
   isSameName: (a: string, b: string) => namesEqual(a, b),

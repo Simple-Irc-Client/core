@@ -3,10 +3,11 @@ import { parseChannel } from '@/network/irc/helpers';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { replyWindow, showReply } from '@/network/irc/kernel/replies';
 import { showNumericReply } from '@/network/irc/kernel/unhandled';
-import { getTimeSettings, getUserModes } from '@features/settings/store/settings';
+import { getTimeSettings } from '@features/settings/store/settings';
 import { setUserBot } from '@features/users/store/users';
 import { formatDateTime } from '@shared/lib/dateTime';
 import { MessageCategory } from '@shared/types';
+import { getUserModes } from '@features/networks/store/networks';
 
 const RPL_USINGSSL = '275';
 const RPL_WHOISCERTFP = '276';

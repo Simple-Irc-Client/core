@@ -1,14 +1,14 @@
 import { useTranslation } from 'react-i18next';
 import { UserX } from 'lucide-react';
-import { useSettingsStore } from '@features/settings/store/settings';
+import { useActiveSession } from '@features/networks/store/networks';
 import { forgetWantedNick, reclaimWantedNick } from '../nickRegain';
 import { useIsOnAlternativeNick } from '../useIsOnAlternativeNick';
 
 /** While connected under another nick than the one chosen: waits for it, or the user frees it or settles */
 const NickRegainBanner = () => {
   const { t } = useTranslation();
-  const nick = useSettingsStore((state) => state.nick);
-  const wantedNick = useSettingsStore((state) => state.wantedNick);
+  const nick = useActiveSession((session) => session.nick);
+  const wantedNick = useActiveSession((session) => session.wantedNick);
   const isOnAlternativeNick = useIsOnAlternativeNick();
 
   if (!isOnAlternativeNick) {

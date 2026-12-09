@@ -8,11 +8,11 @@ import { setAddMessage, setIncreaseUnreadMessages } from '@features/channels/sto
 import { handleE2eeCtcp } from '@features/e2ee/incoming';
 import { isWatching } from '@features/chat/watching';
 import { REPLY_TAG } from '@features/replies/replies';
-import { getCurrentNick, isSameName } from '@features/settings/store/settings';
 import { getUser } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
 import { announceHighlight, isHighlight, isOutsideEncryption, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
+import { getCurrentNick, isSameName } from '@features/networks/store/networks';
 
 // CTCP: \x01COMMAND params\x01
 export const handleCtcp = (ctx: IrcContext, nick: string, target: string, message: string): void => {

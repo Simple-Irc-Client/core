@@ -8,7 +8,7 @@ import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
 import { markCapabilitiesAcknowledged, startCapNegotiation } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
-import * as settingsFile from '@features/settings/store/settings';
+import * as networksStore from '@features/networks/store/networks';
 import * as scramFile from '@/network/irc/scram';
 import i18next from '@/app/i18n';
 import { beginSaslExchange, getSaslState, setSaslCredentials } from '@/network/irc/sasl';
@@ -32,8 +32,8 @@ describe('kernel ircv3/sasl', () => {
 
   it('binds a bouncer connection to its network once logged in, before ending negotiation', () => {
     vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
-    vi.spyOn(settingsFile, 'getIsConnected').mockImplementation(() => false);
-    vi.spyOn(settingsFile, 'getServer').mockImplementation(() => ({
+    vi.spyOn(networksStore, 'getIsConnected').mockImplementation(() => false);
+    vi.spyOn(networksStore, 'getServer').mockImplementation(() => ({
       default: 0,
       encoding: 'utf8',
       network: 'bouncer',

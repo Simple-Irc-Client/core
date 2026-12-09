@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { type UserMode, type Message, type User, ChannelCategory } from '@shared/types';
 import { devtools } from 'zustand/middleware';
-import { getCaseMapping, getCurrentChannelName, getCurrentNick, isSameName } from '@features/settings/store/settings';
+import { activeSlice, updateActiveSlice, useActiveSlice, type NetworkSlices } from '@features/networks/store/networkSlices';
+import { getCaseMapping, getCurrentChannelName, getCurrentNick, isSameName } from '@features/networks/store/networks';
 import { useCurrentStore } from '@features/chat/store/current';
 import { clearTyping, getChannel, setAddMessage } from '@features/channels/store/channels';
 import { calculateMaxPermission } from '@/network/irc/helpers';
@@ -14,6 +15,11 @@ const MAX_USERS = 50_000;
 let indexedUsers: User[] | null = null;
 let indexedMapping: CaseMapping | null = null;
 let positionByNick = new Map<string, number>();
+
+/** The active network's users */
+export const useActiveUsers = <T>(selector: (slice: UsersSlice) => T): T => useActiveSlice(useUsersStore, selector);
+
+const getAllUsers = (): User[] => activeSlice(useUsersStore.getState()).users;
 
 const getPositions = (users: User[]): Map<string, number> => {
   const mapping = getCaseMapping();
@@ -125,9 +131,13 @@ const whoChanges = ({ ident, hostname, realname, isAway, account }: WhoUser): Pa
   ...(account !== undefined && { account: account ?? undefined }),
 });
 
-interface UsersStore {
+interface UsersSlice {
   users: User[];
+}
 
+const NO_USERS: UsersSlice = { users: [] };
+
+interface UsersStore extends NetworkSlices<UsersSlice> {
   setAddUser: (newUser: User) => void;
   setNamesUsers: (channelName: string, entries: NamesUser[]) => void;
   setWhoUsers: (entries: WhoUser[]) => void;
@@ -163,26 +173,27 @@ interface UsersStore {
 export const useUsersStore = create<UsersStore>()(
   devtools((set) => {
     const updateUser = (nick: string, update: (user: User) => User): void => {
-      set((state) => {
-        const users = replaceUser(state.users, nick, update);
-        return users === state.users ? state : { users };
-      });
+      set((state) => updateActiveSlice(state, (slice) => {
+        const users = replaceUser(slice.users, nick, update);
+        return users === slice.users ? slice : { users };
+      }));
     };
 
     return {
-      users: [],
+      byNetwork: {},
+      emptySlice: NO_USERS,
 
       setAddUser: (newUser: User): void => {
-        set((state) => ({
-          users: [...state.users, newUser],
-        }));
+        set((state) => updateActiveSlice(state, (slice) => ({
+          users: [...slice.users, newUser],
+        })));
       },
       setNamesUsers: (channelName: string, entries: NamesUser[]): void => {
-        set((state) => {
+        set((state) => updateActiveSlice(state, (slice) => {
           const mapping = getCaseMapping();
-          const indexByNick = new Map(getPositions(state.users));
+          const indexByNick = new Map(getPositions(slice.users));
 
-          const users = [...state.users];
+          const users = [...slice.users];
           let changed = false;
 
           for (const entry of entries) {
@@ -231,19 +242,19 @@ export const useUsersStore = create<UsersStore>()(
           }
 
           if (!changed) {
-            return state;
+            return slice;
           }
           // Only appended to: the positions worked out above are the new index
           indexedUsers = users;
           positionByNick = indexByNick;
           return { users };
-        });
+        }));
       },
       setWhoUsers: (entries: WhoUser[]): void => {
-        set((state) => {
+        set((state) => updateActiveSlice(state, (slice) => {
           const mapping = getCaseMapping();
-          const indexByNick = new Map(getPositions(state.users));
-          const users = [...state.users];
+          const indexByNick = new Map(getPositions(slice.users));
+          const users = [...slice.users];
 
           for (const entry of entries) {
             const key = foldName(entry.nick, mapping);
@@ -275,47 +286,47 @@ export const useUsersStore = create<UsersStore>()(
           indexedUsers = users;
           positionByNick = indexByNick;
           return { users };
-        });
+        }));
       },
       setRemoveUser: (nick: string, channelName: string): void => {
-        set((state) => {
-          const position = findPosition(state.users, nick);
-          const user = position === undefined ? undefined : state.users[position];
+        set((state) => updateActiveSlice(state, (slice) => {
+          const position = findPosition(slice.users, nick);
+          const user = position === undefined ? undefined : slice.users[position];
           if (position === undefined || user === undefined) {
-            return state;
+            return slice;
           }
 
           const channels = user.channels.filter((channel) => !isSameName(channel.name, channelName));
           if (channels.length === 0) {
-            return { users: withoutUserAt(state.users, position) };
+            return { users: withoutUserAt(slice.users, position) };
           }
-          return { users: replaceUser(state.users, nick, (current) => ({ ...current, channels })) };
-        });
+          return { users: replaceUser(slice.users, nick, (current) => ({ ...current, channels })) };
+        }));
       },
       setLeaveChannel: (channelName: string): void => {
-        set((state) => ({
-          users: state.users.flatMap((user) => {
+        set((state) => updateActiveSlice(state, (slice) => ({
+          users: slice.users.flatMap((user) => {
             const channels = user.channels.filter((channel) => !isSameName(channel.name, channelName));
             if (channels.length === user.channels.length) {
               return [user];
             }
             return channels.length === 0 ? [] : [{ ...user, channels }];
           }),
-        }));
+        })));
       },
       setQuitUser: (nick: string): void => {
-        set((state) => {
-          const position = findPosition(state.users, nick);
-          return position === undefined ? state : { users: withoutUserAt(state.users, position) };
-        });
+        set((state) => updateActiveSlice(state, (slice) => {
+          const position = findPosition(slice.users, nick);
+          return position === undefined ? slice : { users: withoutUserAt(slice.users, position) };
+        }));
       },
       setRenameUser: (from: string, to: string): void => {
-        set((state) => {
-          const users = replaceUser(state.users, from, (user) => ({ ...user, nick: to }));
+        set((state) => updateActiveSlice(state, (slice) => {
+          const users = replaceUser(slice.users, from, (user) => ({ ...user, nick: to }));
           // The renamed user is indexed under another key now
           indexedUsers = null;
           return { users };
-        });
+        }));
       },
       setJoinUser: (nick: string, channel: string, flags?: string[], maxPermission?: number): void => {
         updateUser(nick, (user) => {
@@ -357,9 +368,9 @@ export const useUsersStore = create<UsersStore>()(
         }));
       },
       setClearAll: (): void => {
-        set(() => ({
+        set((state) => updateActiveSlice(state, () => ({
           users: [],
-        }));
+        })));
       },
     };
   }),
@@ -372,7 +383,7 @@ export const setAddUser = (newUser: User): void => {
       setJoinUser(newUser.nick, channel.name);
     }
   } else {
-    if (useUsersStore.getState().users.length >= MAX_USERS) { return; }
+    if (getAllUsers().length >= MAX_USERS) { return; }
     const buffered = pendingMetadata.get(metadataKey(newUser.nick));
     if (buffered) {
       useUsersStore.getState().setAddUser({ ...newUser, ...buffered });
@@ -457,7 +468,7 @@ export const flushNamesUsers = (channelName: string): void => {
 
 export const setRemoveUser = (nick: string, channelName: string): void => {
   if (isSameName(nick, getCurrentNick())) {
-    const usersFromChannel = useUsersStore.getState().users.filter((user) => user.channels.some((channel) => isSameName(channel.name, channelName)));
+    const usersFromChannel = getAllUsers().filter((user) => user.channels.some((channel) => isSameName(channel.name, channelName)));
     useUsersStore.getState().setLeaveChannel(channelName);
     for (const userFromChannel of usersFromChannel) {
       clearTyping(channelName, userFromChannel.nick);
@@ -508,7 +519,7 @@ export const setRenameUser = (from: string, to: string): void => {
 };
 
 export const getUser = (nick: string): User | undefined => {
-  const users = useUsersStore.getState().users;
+  const users = getAllUsers();
   const position = findPosition(users, nick);
   return position === undefined ? undefined : users[position];
 };
@@ -569,7 +580,7 @@ export const getUsersFromChannelSortedByMode = (channelName: string): User[] => 
   // Sort keys computed once per user, not per comparison
   const entries: { user: User; permission: number; sortKey: string }[] = [];
 
-  for (const user of useUsersStore.getState().users) {
+  for (const user of getAllUsers()) {
     const channel = user.channels.find((c) => isSameName(c.name, channelName));
     if (channel === undefined) {
       continue;

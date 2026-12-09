@@ -2,7 +2,7 @@ import { markRead } from '@/network/irc/readMarkers';
 import { isAppInFront } from '@/runtime/attention';
 import { getChannel, getMessages, setClearUnreadMessages } from '@features/channels/store/channels';
 import { useCurrentStore } from '@features/chat/store/current';
-import { getCurrentChannelName, getCurrentNick, isSameName } from '@features/settings/store/settings';
+import { getCurrentChannelName, getCurrentNick, isSameName } from '@features/networks/store/networks';
 import { type Message, MessageCategory } from '@shared/types';
 
 /** Something another person wrote: the kind of message the unread count counts */

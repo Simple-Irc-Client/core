@@ -12,15 +12,17 @@ import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRega
 import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent } from '@/network/irc/sasl';
 import { serviceMessage } from '@/network/irc/services';
 import { clearPendingSTSUpgrade, getPendingSTSUpgrade, hasExhaustedSTSRetries, incrementSTSRetries, resetSTSRetries } from '@/network/irc/sts';
-import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels, loadSavedChannels } from '@features/channels/store/channels';
+import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels } from '@features/channels/store/channels';
 import { resetDmPresenceSubscription, subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
 import { clearIncomingState } from '@features/e2ee/incoming';
 import { endAllSessions } from '@features/e2ee/session';
 import { resetFriendsSubscription, subscribeFriendsOnRegistration } from '@features/friends/friends';
 import { clearMonitorList } from '@features/monitor/store/monitor';
-import { getCurrentChannelName, getCurrentNick, getIsWizardCompleted, getServer, isSameName, setConnectedTime, setCurrentChannelName, setIsConnected, setIsConnecting, setLagMs, setWizardProgress } from '@features/settings/store/settings';
+import { getIsWizardCompleted, setWizardProgress } from '@features/settings/store/settings';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { getCurrentChannelName, getCurrentNick, getServer, isSameName, setConnectedTime, setIsConnected, setIsConnecting, setLagMs } from '@features/networks/store/networks';
+import { setCurrentChannelName } from '@features/networks/currentChannel';
 
 // Transport errors (TLS failure, refused): 'close' that follows only says "Disconnected"
 export const handleError = (eventLine: string): void => {
@@ -35,7 +37,6 @@ export const handleError = (eventLine: string): void => {
 };
 
 export const handleConnect = (): void => {
-  void loadSavedChannels();
   if (import.meta.env.DEV) {
     setAddChannel(DEBUG_CHANNEL, ChannelCategory.debug);
   }

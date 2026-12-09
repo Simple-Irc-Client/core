@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as networksStore from '@features/networks/store/networks';
 import * as attentionFile from '@/runtime/attention';
 import * as readMarkersFile from '@/network/irc/readMarkers';
 import * as channelsFile from '@features/channels/store/channels';
-import * as settingsFile from '@features/settings/store/settings';
 import { useCurrentStore } from '@features/chat/store/current';
 import { findFirstUnread, readWindow, startNewMessagesWatch, stopNewMessagesWatch } from '@features/chat/newMessages';
 import { MessageCategory, type ChannelExtended, type Message } from '@shared/types';
@@ -66,8 +66,8 @@ describe('reading a window', () => {
     vi.spyOn(channelsFile, 'setClearUnreadMessages').mockImplementation(() => {
       unreadCount = 0;
     });
-    vi.spyOn(settingsFile, 'getCurrentNick').mockReturnValue(MY_NICK);
-    vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#chan');
+    vi.spyOn(networksStore, 'getCurrentNick').mockReturnValue(MY_NICK);
+    vi.spyOn(networksStore, 'getCurrentChannelName').mockReturnValue('#chan');
     vi.spyOn(readMarkersFile, 'markRead').mockImplementation(() => {});
   });
 

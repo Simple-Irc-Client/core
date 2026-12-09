@@ -3,7 +3,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
-import * as settingsFile from '@features/settings/store/settings';
+import * as networksStore from '@features/networks/store/networks';
 import * as channelsFile from '@features/channels/store/channels';
 import * as usersFile from '@features/users/store/users';
 import * as networkFile from '@/network/irc/network';
@@ -20,7 +20,7 @@ describe('kernel core/who', () => {
     vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
     const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
-    vi.spyOn(settingsFile, 'getUserModes').mockReturnValue(defaultUserModes);
+    vi.spyOn(networksStore, 'getUserModes').mockReturnValue(defaultUserModes);
 
     const line = ':insomnia.pirc.pl 354 mero 152 #Religie ~pirc ukryty-88E7A1BA.adsl.inetia.pl * JAKNEK Hs 0 :Użytkownik bramki';
 
@@ -36,12 +36,12 @@ describe('kernel core/who', () => {
   describe('WHO sent after joining a channel', () => {
     beforeEach(() => {
       endIrcSession();
-      vi.spyOn(settingsFile, 'getUserModes').mockReturnValue(defaultUserModes);
-      vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#current');
+      vi.spyOn(networksStore, 'getUserModes').mockReturnValue(defaultUserModes);
+      vi.spyOn(networksStore, 'getCurrentChannelName').mockReturnValue('#current');
     });
 
     it('asks for WHOX fields when the server supports WHOX', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockImplementation((option) => option === 'WHOX');
+      vi.spyOn(networksStore, 'isSupportedOption').mockImplementation((option) => option === 'WHOX');
       const mockSend = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
 
       requestChannelWho('#chan');
@@ -50,7 +50,7 @@ describe('kernel core/who', () => {
     });
 
     it('sends a plain WHO when the server lacks WHOX', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       const mockSend = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
 
       requestChannelWho('#chan');
@@ -59,7 +59,7 @@ describe('kernel core/who', () => {
     });
 
     it('updates users from 352 replies without showing them', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
       const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -84,7 +84,7 @@ describe('kernel core/who', () => {
     });
 
     it('applies a channel\'s replies in one update, once its WHO has ended', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
       const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -103,7 +103,7 @@ describe('kernel core/who', () => {
     });
 
     it('applies the replies held so far when a WHO runs long, so a missing end can\'t strand them', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
       const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -118,7 +118,7 @@ describe('kernel core/who', () => {
     });
 
     it('drops the replies of a WHO the connection ended before it finished', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
       const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -133,7 +133,7 @@ describe('kernel core/who', () => {
     });
 
     it('shows a later WHO for the same channel once ours has ended', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
 
@@ -145,8 +145,8 @@ describe('kernel core/who', () => {
     });
 
     it('forgets requests once the IRC session ends', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
-      vi.spyOn(settingsFile, 'getCurrentNick').mockReturnValue('me');
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'getCurrentNick').mockReturnValue('me');
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
 
@@ -158,7 +158,7 @@ describe('kernel core/who', () => {
     });
 
     it('ignores its own 352 without a nick', () => {
-      vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
+      vi.spyOn(networksStore, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
       vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
       const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -174,7 +174,7 @@ describe('kernel core/who', () => {
   describe('WHO typed by the user', () => {
     beforeEach(() => {
       endIrcSession();
-      vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#current');
+      vi.spyOn(networksStore, 'getCurrentChannelName').mockReturnValue('#current');
     });
 
     it('shows 352 and 315 in the current window without touching users', () => {

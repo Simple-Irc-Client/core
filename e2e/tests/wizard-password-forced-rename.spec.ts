@@ -9,8 +9,8 @@ const readCurrentNick = (page: Page): Promise<string> =>
     // @ts-expect-error - resolved by Vite's dev server at runtime in the browser page;
     // e2e/ isn't part of the tsc project (tsconfig.json only includes "src"), and there
     // is no real module for tsc to resolve here regardless.
-    const settings = await import('/src/features/settings/store/settings.ts');
-    return settings.getCurrentNick();
+    const networks = await import('/src/features/networks/store/networks.ts');
+    return networks.getCurrentNick();
   });
 
 test.describe('Wizard password survives a server-forced nick change', () => {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { useSettingsStore } from '@features/settings/store/settings';
+import { connectTestNetwork, resetNetworks, setTestSession } from '@/test/networks';
 import { useIsOnAlternativeNick } from '../useIsOnAlternativeNick';
 
 const isOnAlternativeNick = (state: { isConnected: boolean; nick: string; wantedNick: string | undefined }): boolean => {
-  useSettingsStore.setState(state);
+  resetNetworks();
+  connectTestNetwork();
+  setTestSession(state);
   return renderHook(() => useIsOnAlternativeNick()).result.current;
 };
 

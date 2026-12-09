@@ -1,4 +1,4 @@
-import { getNetworkName } from '@features/settings/store/settings';
+import { getNetworkName } from '@features/networks/store/networks';
 
 // Networks that refuse a message to a bare service nick, keyed by lowercased network name
 // :hash.ix.nl.dal.net 487 mynick :Error! "/msg NickServ" is no longer supported. Use "/msg NickServ@services.dal.net" or "/NickServ" instead.

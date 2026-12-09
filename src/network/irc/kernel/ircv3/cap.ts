@@ -10,9 +10,9 @@ import { beginSaslExchange, getSaslAccount, getSaslPassword } from '@/network/ir
 import { setSTSPolicy } from '@/network/irc/store/stsStore';
 import { createSTSPolicy, getCurrentConnectionHost, isCurrentConnectionSecure, parseSTSValue, setPendingSTSUpgrade } from '@/network/irc/sts';
 import { setAddMessageToAllChannels } from '@features/channels/store/channels';
-import { setSupportedOption } from '@features/settings/store/settings';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+import { setSupportedOption } from '@features/networks/store/networks';
 
 const METADATA_CAPABILITIES = ['draft/metadata-2', 'draft/metadata', 'draft/metadata-notify-2'];
 
