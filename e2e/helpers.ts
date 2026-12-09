@@ -183,6 +183,53 @@ export const connectViaWizard = async (
   await page.locator('#message-input').waitFor({ timeout: 10_000 });
 };
 
+/** Fill in nick step and advance to the server step. */
+export const fillNickStep = async (page: Page, nick: string): Promise<void> => {
+  await page.getByLabel('Enter your nickname').fill(nick);
+  await page.getByRole('button', { name: 'Next' }).click();
+};
+
+/** Fill in server step with the project's test server and click Next. */
+export const fillServerStepAndConnect = async (page: Page): Promise<void> => {
+  await fillTestServer(page);
+  await page.getByLabel('Server password').fill(getServerPassword());
+  await page.getByRole('button', { name: 'Next' }).click();
+  await skipBouncerAccount(page);
+};
+
+/**
+ * Flag the current nick as password-protected and jump to the wizard's
+ * password step — exactly what kernel.ts's onNotice does once it sees a
+ * "This nickname is registered..." NOTICE from NickServ.
+ *
+ * We can't send that NOTICE for real here: ergo (the test ircd) hardcodes
+ * "NickServ" as a reserved/impersonation-protected nickname, so no bot can
+ * ever connect as NickServ to send it. Instead we call the exact same store
+ * actions the real notice handler calls. Vite's dev server serves unbundled
+ * ES modules, so importing this module URL from inside the page resolves to
+ * the very same module instance — and the same live Zustand store — the
+ * running app is using, not a separate copy.
+ */
+export const triggerPasswordRequired = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    // @ts-expect-error - resolved by Vite's dev server at runtime in the browser page;
+    // e2e/ isn't part of the tsc project (tsconfig.json only includes "src"), and there
+    // is no real module for tsc to resolve here regardless.
+    const settings = await import('/src/features/settings/store/settings.ts');
+    settings.setIsPasswordRequired(true);
+    settings.setWizardStep('password');
+  });
+
+/** The NickServ password saved, encrypted, for the current network, as persisted in localStorage */
+export const readEncryptedPassword = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => {
+    const raw = localStorage.getItem('sic-settings');
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { state?: { server?: { network?: string }; serverPasswords?: Record<string, { encrypted: string }> } };
+    const network = parsed.state?.server?.network;
+    return network ? parsed.state?.serverPasswords?.[network]?.encrypted : undefined;
+  });
+
 /** Goes through the wizard's nick, server and loading steps to the channel step, connected to the project's test server */
 export const reachWizardChannelStep = async (page: Page, nick: string, login?: SaslCredentials): Promise<void> => {
   // The page's clock, so the wizard's wait for NickServ can be passed at once
@@ -208,7 +255,6 @@ export const reachWizardChannelStep = async (page: Page, nick: string, login?: S
   await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
 };
 
-/** Logs the connected app into a NickServ account */
 export type ProfileSettingsTab = 'profile' | 'appearance' | 'notifications' | 'privacy';
 
 /** The dialog reopens on the last tab used, so a test always names the one it needs */
@@ -230,6 +276,7 @@ export const chooseMembershipEventsDisplay = async (page: Page, option: 'Show al
   await expect(page.getByRole('dialog')).toBeHidden();
 };
 
+/** Logs the connected app into a NickServ account */
 export const identifyInApp = async (page: Page, account: string, password: string): Promise<void> => {
   const messageInput = page.locator('#message-input');
   await messageInput.fill(`/msg NickServ IDENTIFY ${account} ${password}`);

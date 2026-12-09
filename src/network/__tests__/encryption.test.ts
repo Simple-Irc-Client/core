@@ -1,6 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sealBytes, openBytes } from '../encryption';
 
+/** Stand-in for IndexedDB, which jsdom lacks; it keeps a CryptoKey as is, as structured clone does */
+const idb = new Map<string, unknown>();
+/** Storage failing on demand: private browsing, quota, corruption */
+const idbFailure = { onGet: false, onSet: false };
+
+vi.mock('idb-keyval', () => ({
+  get: async (key: string): Promise<unknown> => {
+    if (idbFailure.onGet) {
+      throw new Error('IndexedDB unavailable');
+    }
+    return idb.get(key);
+  },
+  set: async (key: string, value: unknown): Promise<void> => {
+    if (idbFailure.onSet) {
+      throw new Error('Quota exceeded');
+    }
+    idb.set(key, value);
+  },
+}));
+
 const generateKey = (): Promise<CryptoKey> =>
   crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 
@@ -82,66 +102,122 @@ describe('session encryption', () => {
 });
 
 describe('persistent encryption', () => {
+  const KEY_STORAGE = 'sic-persistent-key';
+  const LEGACY_KEY_STORAGE = 'sic-ek';
+
+  /** Seals `text` the way the app did while it kept the key in localStorage, and leaves that key there */
+  const sealUnderLegacyKey = async (text: string): Promise<string> => {
+    const rawKey = crypto.getRandomValues(new Uint8Array(32));
+    localStorage.setItem(LEGACY_KEY_STORAGE, btoa(String.fromCharCode(...rawKey)));
+    const key = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    return sealBytes(key, text);
+  };
+
+  /** A fresh copy of the module, as after a page reload */
+  const reload = async (): Promise<typeof import('../encryption')> => {
+    vi.resetModules();
+    return import('../encryption');
+  };
+
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    idb.clear();
+    idbFailure.onGet = false;
+    idbFailure.onSet = false;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('creates a key on first use and keeps it in localStorage', async () => {
+  it('creates on first use a key nobody can read out, kept in IndexedDB', async () => {
     const { encryptPersistent, decryptPersistent } = await import('../encryption');
 
     const sealed = await encryptPersistent('password');
 
-    expect(localStorage.getItem('sic-ek')).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+    const stored = idb.get(KEY_STORAGE);
+    expect(stored).toBeInstanceOf(CryptoKey);
+    expect((stored as CryptoKey).extractable).toBe(false);
+    expect(localStorage.getItem(LEGACY_KEY_STORAGE)).toBeNull();
     await expect(decryptPersistent(sealed)).resolves.toBe('password');
   });
 
   it('opens after a reload what was sealed before it', async () => {
-    const before = await import('../encryption');
-    const sealed = await before.encryptPersistent('password');
-    vi.resetModules();
-    const after = await import('../encryption');
+    const sealed = await (await import('../encryption')).encryptPersistent('password');
+
+    const after = await reload();
 
     await expect(after.decryptPersistent(sealed)).resolves.toBe('password');
   });
 
   it('cannot open what was sealed under a key since lost', async () => {
-    const before = await import('../encryption');
-    const sealed = await before.encryptPersistent('password');
-    vi.resetModules();
-    localStorage.clear();
-    const after = await import('../encryption');
+    const sealed = await (await import('../encryption')).encryptPersistent('password');
+    idb.clear();
+
+    const after = await reload();
 
     await expect(after.decryptPersistent(sealed)).rejects.toThrow();
+  });
+
+  it('moves a key kept in localStorage into IndexedDB, still opening what it sealed', async () => {
+    const sealed = await sealUnderLegacyKey('password');
+    const { decryptPersistent } = await import('../encryption');
+
+    await expect(decryptPersistent(sealed)).resolves.toBe('password');
+    expect(localStorage.getItem(LEGACY_KEY_STORAGE)).toBeNull();
+    expect((idb.get(KEY_STORAGE) as CryptoKey).extractable).toBe(false);
+    await expect((await reload()).decryptPersistent(sealed)).resolves.toBe('password');
+  });
+
+  it('keeps using a key in localStorage it could not move, so saved passwords still open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sealed = await sealUnderLegacyKey('password');
+    idbFailure.onSet = true;
+    const { decryptPersistent } = await import('../encryption');
+
+    await expect(decryptPersistent(sealed)).resolves.toBe('password');
+    expect(localStorage.getItem(LEGACY_KEY_STORAGE)).not.toBeNull();
   });
 
   it.each([
     ['not base64', '%%% not a key %%%'],
     ['of the wrong length', btoa('too short')],
-  ])('replaces a stored key %s, so saving works again', async (_case, damaged) => {
+  ])('replaces a key in localStorage %s, so saving works again', async (_case, damaged) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    localStorage.setItem('sic-ek', damaged);
+    localStorage.setItem(LEGACY_KEY_STORAGE, damaged);
     const { encryptPersistent, decryptPersistent } = await import('../encryption');
 
     const sealed = await encryptPersistent('password');
 
-    expect(localStorage.getItem('sic-ek')).not.toBe(damaged);
+    expect(localStorage.getItem(LEGACY_KEY_STORAGE)).toBeNull();
     await expect(decryptPersistent(sealed)).resolves.toBe('password');
   });
 
-  it('settles on one key when several callers at once find the stored one damaged', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    localStorage.setItem('sic-ek', btoa('too short'));
+  it('refuses to seal under a key it cannot keep, rather than save a password no reload can open', async () => {
+    idbFailure.onSet = true;
+    const { encryptPersistent } = await import('../encryption');
+
+    await expect(encryptPersistent('password')).rejects.toThrow();
+  });
+
+  it('does not replace the key when IndexedDB cannot be read, and uses it once it can', async () => {
+    const sealed = await (await import('../encryption')).encryptPersistent('password');
+    idbFailure.onGet = true;
+    const after = await reload();
+
+    await expect(after.decryptPersistent(sealed)).rejects.toThrow();
+    idbFailure.onGet = false;
+
+    await expect(after.decryptPersistent(sealed)).resolves.toBe('password');
+  });
+
+  it('settles on one key when several callers at once find none', async () => {
     const { encryptPersistent } = await import('../encryption');
 
     const sealed = await Promise.all([encryptPersistent('a'), encryptPersistent('b'), encryptPersistent('c')]);
-    vi.resetModules();
-    const { decryptPersistent } = await import('../encryption');
 
+    const { decryptPersistent } = await reload();
     await expect(Promise.all(sealed.map((one) => decryptPersistent(one)))).resolves.toEqual(['a', 'b', 'c']);
   });
 });
