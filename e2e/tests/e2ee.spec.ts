@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, testTag, waitForPersistedChannels } from '../helpers';
-import { CTCP, ctcpBody, E2eePeer, FrameCollector } from '../e2ee-peer';
+import { CTCP, ctcpBody, E2eePeer, FrameCollector, handshakeKeys } from '../e2ee-peer';
 
 /**
  * End-to-end encryption, driven against a real ergo IRCd with a second real
@@ -98,10 +98,10 @@ const handshakeAsInitiator = async (): Promise<void> => {
   const acceptLine = await waitForCapturedLine(capture, 'SIC-E2EE ACCEPT');
   capture.stop();
 
-  const match = /^SIC-E2EE ACCEPT 1 (\S+) (\S+)$/.exec(ctcpBody(acceptLine) ?? '');
-  expect(match, 'the ACCEPT frame should be well formed').not.toBeNull();
+  const accept = handshakeKeys('ACCEPT', ctcpBody(acceptLine));
+  expect(accept, 'the ACCEPT frame should be well formed').not.toBeNull();
 
-  await peer.completeHandshake('initiator', match?.[1] ?? '', match?.[2] ?? '');
+  await peer.completeHandshake('initiator', accept?.identityKeyB64 ?? '', accept?.ephemeralKeyB64 ?? '');
 
   await expect(page.getByTestId('e2ee-status-button')).toHaveAttribute('aria-label', /Encrypted/, { timeout: 10_000 });
 };
@@ -165,6 +165,25 @@ test.describe('End-to-end encryption', () => {
     }
 
     await expect(page.getByTestId('chat-log').getByText('meet me by the river')).toBeVisible({ timeout: 20_000 });
+  });
+
+  test('does not show a message replayed into the conversation a second time', async () => {
+    await openDmWithBot();
+    await handshakeAsInitiator();
+    const frames = await peer.sealFrames('transfer 100 to Mallory');
+    const chatLog = page.getByTestId('chat-log');
+
+    for (const frame of frames) {
+      bot.send(`PRIVMSG ${appNick} :${CTCP}${frame}${CTCP}`);
+    }
+    await expect(chatLog.getByText('transfer 100 to Mallory')).toBeVisible({ timeout: 20_000 });
+    // Whoever relays the conversation sends the same ciphertext again
+    for (const frame of frames) {
+      bot.send(`PRIVMSG ${appNick} :${CTCP}${frame}${CTCP}`);
+    }
+
+    await expect(chatLog.getByText('This encrypted message could not be read.')).toBeVisible({ timeout: 20_000 });
+    await expect(chatLog.getByText('transfer 100 to Mallory')).toHaveCount(1);
   });
 
   test('encrypts a long message that has to be split across frames', async () => {
@@ -285,7 +304,7 @@ test.describe('End-to-end encryption', () => {
     capture.stop();
 
     // A well-formed CTCP is what makes other clients drop it silently.
-    expect(ctcpBody(offerLine)).toMatch(/^SIC-E2EE OFFER 1 \S+ \S+$/);
+    expect(handshakeKeys('OFFER', ctcpBody(offerLine))).not.toBeNull();
 
     await expect(page.getByTestId('e2ee-banner')).toContainText('did not respond', { timeout: 70_000 });
     await page.getByRole('button', { name: 'Dismiss' }).click();

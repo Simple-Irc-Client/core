@@ -1,15 +1,18 @@
 /**
- * SIC-E2EE v1 — wire format. CTCP rather than a message tag: other clients silently ignore unknown CTCP.
+ * SIC-E2EE v2 — wire format. CTCP rather than a message tag: other clients silently ignore unknown CTCP.
  *
- *   SIC-E2EE OFFER 1 <identityKey> <ephemeralKey>   (PRIVMSG)
- *   SIC-E2EE ACCEPT 1 <identityKey> <ephemeralKey>  (NOTICE)
+ *   SIC-E2EE OFFER 2 <identityKey> <ephemeralKey>   (PRIVMSG)
+ *   SIC-E2EE ACCEPT 2 <identityKey> <ephemeralKey>  (NOTICE)
  *   SIC-E2EE DECLINE                                (NOTICE)
  *   SIC-E2EE RESET                                  (NOTICE)
  *   SICE <frameId> <index>/<total> <chunk>          (PRIVMSG)
+ *
+ * The sealed body is `<counter> <kind><text>`: the counter counts the sender's messages of the session from 1, so a
+ * replayed one is refused. v1 had no counter.
  */
 
 /** Bumped only on an incompatible wire change; peers ignore versions they don't know. */
-export const PROTOCOL_VERSION = '1';
+export const PROTOCOL_VERSION = '2';
 
 export const HANDSHAKE_CTCP = 'SIC-E2EE';
 
@@ -92,14 +95,61 @@ export const buildCipherFrames = (sealedB64: string, frameId = newFrameId(), chu
   return chunks.map((chunk, position) => `${CIPHER_CTCP} ${frameId} ${position + 1}/${chunks.length} ${chunk}`);
 };
 
-export const encodeBody = (kind: BodyKind, text: string): string => `${kind}${text}`;
+export interface Body {
+  /** The sender's count of its messages in the session, from 1 */
+  counter: number;
+  kind: BodyKind;
+  text: string;
+}
 
-export const decodeBody = (plaintext: string): { kind: BodyKind; text: string } => {
-  const marker = plaintext.slice(0, 1);
+const COUNTER_PATTERN = /^[1-9]\d*$/;
+
+export const encodeBody = ({ counter, kind, text }: Body): string => `${counter} ${kind}${text}`;
+
+/** Throws on a body without a valid counter. */
+export const decodeBody = (plaintext: string): Body => {
+  const separator = plaintext.indexOf(' ');
+  const counterText = separator === -1 ? '' : plaintext.slice(0, separator);
+  const counter = Number(counterText);
+  if (!COUNTER_PATTERN.test(counterText) || !Number.isSafeInteger(counter)) {
+    throw new Error('Encrypted message without a valid counter');
+  }
+
+  const rest = plaintext.slice(separator + 1);
+  const marker = rest.slice(0, 1);
   const kind: BodyKind = marker === BodyKind.action ? BodyKind.action : BodyKind.message;
 
   // Unknown kind from a newer peer: still show the text
-  return { kind, text: plaintext.slice(1) };
+  return { counter, kind, text: rest.slice(1) };
+};
+
+/** How far behind the newest counter one may arrive: decryptions run in parallel and finish in any order. */
+export const REPLAY_WINDOW = 64;
+
+export interface ReplayGuard {
+  /** False for a counter already seen, or too old to tell. */
+  accept: (counter: number) => boolean;
+}
+
+export const createReplayGuard = (): ReplayGuard => {
+  let newest = 0;
+  const seen = new Set<number>();
+
+  return {
+    accept(counter) {
+      if (counter <= newest - REPLAY_WINDOW || seen.has(counter)) {
+        return false;
+      }
+      seen.add(counter);
+      newest = Math.max(newest, counter);
+      for (const old of seen) {
+        if (old <= newest - REPLAY_WINDOW) {
+          seen.delete(old);
+        }
+      }
+      return true;
+    },
+  };
 };
 
 const parseHandshake = (params: string[]): E2eeFrame | null => {

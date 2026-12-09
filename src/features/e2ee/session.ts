@@ -1,5 +1,5 @@
 /**
- * SIC-E2EE v1 — handshake state machine and message sealing.
+ * SIC-E2EE v2 — handshake state machine and message sealing.
  *
  *   key exchange      ECDH, curve P-256                        (crypto.ts)
  *   key derivation    HKDF-SHA256                               (crypto.ts)
@@ -16,6 +16,7 @@
  *   verified by       comparing fingerprints out of band         (shown in UI)
  *
  *   forward secrecy   per handshake, not per message — no ratchet
+ *   replays           each message counted inside the seal; a repeat is refused (protocol.ts)
  *   key storage       identity private key is non-extractable    (identity.ts)
  *   abuse handling    rate-limited handshakes                    (rateLimit.ts)
  *   abuse handling    one message capped at 16 chunks             (protocol.ts)
@@ -61,12 +62,14 @@ import {
   buildResetFrame,
   chunkCharsFor,
   createReassembler,
+  createReplayGuard,
   decodeBody,
   encodeBody,
   newFrameId,
   PROTOCOL_VERSION,
   type BodyKind,
   type E2eeFrame,
+  type ReplayGuard,
 } from './protocol';
 import {
   E2eeState,
@@ -97,6 +100,10 @@ interface SessionSecrets {
   pendingOffer?: { identityKeyB64: string; ephemeralKeyB64: string };
   /** Set once the handshake completes. */
   keys?: SessionKeys;
+  /** Messages sealed in this session */
+  sentCount: number;
+  /** Counters of the peer's messages already opened in this session */
+  received: ReplayGuard;
 }
 
 /** Keyed by folded nick. Never persisted, never in the store. */
@@ -226,7 +233,7 @@ const completeHandshake = async (
 
   const verified = savePin(nick, theirIdentityKeyB64, theirFingerprint);
 
-  secrets.set(key, { ...entry, role, keys });
+  secrets.set(key, { ...entry, role, keys, sentCount: 0, received: createReplayGuard() });
   clearOfferTimer(key);
 
   // An earlier "plaintext is fine" doesn't carry over to the next loss
@@ -265,7 +272,7 @@ export const offerEncryption = async (nick: string): Promise<void> => {
       return;
     }
 
-    secrets.set(key, { role: 'initiator', identity, ephemeral });
+    secrets.set(key, { role: 'initiator', identity, ephemeral, sentCount: 0, received: createReplayGuard() });
     setSession(nick, { state: E2eeState.offered, verified: false, myFingerprint: identity.fingerprint });
 
     sendPrivmsgCtcp(nick, buildOfferFrame(identity.publicKeyB64, ephemeral.publicKeyB64));
@@ -377,6 +384,8 @@ const handleOffer = async (nick: string, frame: Extract<E2eeFrame, { type: 'offe
     identity,
     ephemeral,
     pendingOffer: { identityKeyB64: frame.identityKeyB64, ephemeralKeyB64: frame.ephemeralKeyB64 },
+    sentCount: 0,
+    received: createReplayGuard(),
   });
 
   setSession(nick, {
@@ -469,14 +478,18 @@ export const sendReset = (nick: string): void => {
   sendNoticeCtcp(nick, buildResetFrame());
 };
 
-/** Throws if the session is gone or authentication fails. */
+/** Throws if the session is gone, authentication fails, or the message was already opened (a replay). */
 export const decryptSealed = async (nick: string, sealed: string): Promise<{ kind: BodyKind; text: string }> => {
   const entry = secrets.get(getSessionKey(nick));
   if (!entry?.keys) {
     throw new Error('No active encryption session');
   }
 
-  return decodeBody(await open(entry.keys.recvKey, sealed));
+  const { counter, kind, text } = decodeBody(await open(entry.keys.recvKey, sealed));
+  if (!entry.received.accept(counter)) {
+    throw new Error('Replayed encrypted message');
+  }
+  return { kind, text };
 };
 
 /** Throws rather than ever falling back to plaintext. */
@@ -486,7 +499,8 @@ export const sendEncrypted = async (target: string, text: string, kind: BodyKind
     throw new Error('No active encryption session');
   }
 
-  const sealed = await seal(entry.keys.sendKey, encodeBody(kind, text));
+  entry.sentCount += 1;
+  const sealed = await seal(entry.keys.sendKey, encodeBody({ counter: entry.sentCount, kind, text }));
   const frameId = newFrameId();
   const frames = buildCipherFrames(sealed, frameId, chunkCharsFor(getLineLenLimit()));
 
