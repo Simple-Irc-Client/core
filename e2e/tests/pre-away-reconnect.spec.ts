@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, projectTag } from '../helpers';
+import { connectViaWizard, comeBackOnline, dropConnectionWhileOffline, installWebSocketKillSwitch, projectTag } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
 
 /**
@@ -47,10 +47,10 @@ test.describe('Reconnecting in the background', () => {
     await expect(page.getByTestId('chat-header-name')).toContainText(CHANNEL, { timeout: 10_000 });
 
     await setVisibility(page, 'hidden');
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
     // A returning network wakes the app while it is still in the background
-    await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
+    await comeBackOnline(page);
     await expect(page.getByText('Not connected to server').first()).not.toBeVisible({ timeout: 30_000 });
 
     // The server answered an AWAY sent before registration: its reply has no nick to go to yet

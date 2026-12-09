@@ -1,5 +1,5 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, projectTag, waitForPersistedChannels } from '../helpers';
+import { connectViaWizard, comeBackOnline, dropConnectionWhileOffline, installWebSocketKillSwitch, projectTag, waitForPersistedChannels } from '../helpers';
 import { createIrcClient, type IrcClient } from '../irc-client';
 
 /**
@@ -55,14 +55,14 @@ test.describe('Resumable gateway session', () => {
     await peer.join(channel);
     const peerSaw = peer.captureLines();
 
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     peer.sendMessage(channel, 'sent while the tab was in the background');
     // The server has relayed the line to the gateway before the page comes back
     await peer.roundTrip();
 
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await comeBackOnline(page);
 
     const chatLog = page.getByTestId('chat-log');
     await expect(chatLog.getByText('Session resumed').first()).toBeVisible({ timeout: 15_000 });

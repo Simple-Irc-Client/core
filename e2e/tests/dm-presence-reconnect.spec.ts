@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard, dropConnection, installWebSocketKillSwitch, projectTag } from '../helpers';
+import { connectViaWizard, comeBackOnline, dropConnectionWhileOffline, installWebSocketKillSwitch, projectTag } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
 
 // Named *-reconnect.spec.ts on purpose: playwright.config.ts routes anything
@@ -28,7 +28,7 @@ test.describe('DM presence indicator survives our own disconnect/reconnect', () 
 
     // Force-close our own connection. The bot stays online and reachable —
     // only OUR client's view of that fact goes away.
-    await dropConnection(page);
+    await dropConnectionWhileOffline(page);
     await expect(page.getByText('Not connected to server').first()).toBeVisible({ timeout: 15_000 });
 
     // The window itself must stay (it's local state), but the dot must not
@@ -38,7 +38,7 @@ test.describe('DM presence indicator survives our own disconnect/reconnect', () 
 
     // Reconnect: a fresh MONITOR subscription should confirm the bot is
     // (still) online again, not leave the dot missing or wrong forever.
-    await page.getByRole('button', { name: 'Connect' }).click();
+    await comeBackOnline(page);
     await expect(page.getByText('Not connected to server').first()).not.toBeVisible({ timeout: 30_000 });
     await expect(dmRow.getByLabel('Online')).toBeVisible({ timeout: 15_000 });
 

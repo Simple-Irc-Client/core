@@ -64,6 +64,10 @@ export const getIsReconnecting = (): boolean => isReconnecting;
 
 const cancelReconnect = (): void => {
   isReconnecting = false;
+  cancelScheduledAttempt();
+};
+
+const cancelScheduledAttempt = (): void => {
   if (reconnectTimeoutId !== null) {
     clearTimeout(reconnectTimeoutId);
     reconnectTimeoutId = null;
@@ -138,13 +142,13 @@ export const handleReconnectFailure = (): void => {
 };
 
 const handleInactivityTimeout = (): void => {
-  stopKeepalive();
+  stopConnectionTimers();
 
   // Silently: no stale 'close' reaches the kernel mid-reconnect
   disconnectDirect();
   // A gateway session is resumed with its per-connection state, or reconnectAs resets it
   if (!hasGatewaySession()) {
-    notifyConnectionTornDown();
+    resetConnectionState();
   }
   setIsConnecting(false);
   setIsConnected(false);
@@ -153,6 +157,34 @@ const handleInactivityTimeout = (): void => {
   isReconnecting = true;
   scheduleReconnectAttempt();
 };
+
+// Set when the server says it is closing the link (QUIT, kill, ban): that close is not a loss to recover from
+let isServerClosing = false;
+
+export const expectServerClose = (): void => {
+  isServerClosing = true;
+};
+
+/** Neither the keepalive nor the watchdog has anything to watch once the connection closed. */
+export const stopConnectionTimers = (): void => {
+  clearInactivityTimeout();
+  stopKeepalive();
+};
+
+/** The transport closed by itself: reconnects unless the server closed the link. */
+export const reconnectUnlessServerClosed = (): void => {
+  const wasClosedByServer = isServerClosing;
+  isServerClosing = false;
+  // The wizard owns its connection attempts; offline, the `online` event brings the connection back
+  if (wasClosedByServer || !getIsWizardCompleted() || isBrowserOffline()) {
+    return;
+  }
+
+  isReconnecting = true;
+  scheduleReconnectAttempt();
+};
+
+const isBrowserOffline = (): boolean => typeof navigator !== 'undefined' && !navigator.onLine;
 
 const resetInactivityTimeout = (): void => {
   if (inactivityTimeoutId !== null) {
@@ -193,8 +225,7 @@ export const off = (eventName: string, callback: (data: any) => void): void => {
   }
 };
 
-// Notified on every teardown, including the self-initiated ones (ircDisconnect, ircReconnect, inactivity)
-// whose disconnectDirect() hides the close event from the kernel. For per-connection state like E2EE sessions
+// Notified by resetConnectionState, for per-connection state kept outside this module, like E2EE sessions
 const connectionTornDownListeners: (() => void)[] = [];
 
 export const onConnectionTornDown = (listener: () => void): void => {
@@ -223,14 +254,9 @@ export const ircDisconnect = (): void => {
 
 /** Ends the IRC connection but keeps the session's credentials, for the TLS connection that replaces it (STS). */
 export const endIrcConnection = (): void => {
-  clearInactivityTimeout();
-  stopKeepalive();
+  stopConnectionTimers();
   cancelReconnect();
   cancelSTSUpgrade();
-
-  resetCapabilityState();
-  resetSaslState();
-  clearServiceRequests();
   resetSTSSessionState();
 
   // Without QUIT the gateway would keep the session waiting for this page to resume it
@@ -240,10 +266,10 @@ export const endIrcConnection = (): void => {
   forgetGatewaySession();
 
   disconnectDirect();
-  notifyConnectionTornDown();
+  resetConnectionState();
 };
 
-/** Forgets what was negotiated on the previous IRC connection; saved credentials and the connection's own host/TLS are kept. */
+/** The one place every teardown forgets what belonged to the IRC connection; the session's credentials are kept. */
 export const resetConnectionState = (): void => {
   resetCapabilityState();
   resetSaslState();
@@ -259,6 +285,7 @@ export const ircConnect = (currentServer: Server, nick: string, { resumeGatewayS
   if (singleServer == null || singleServer.host === undefined || singleServer.host === '') {
     throw new Error('Unable to connect to IRC network - server host is empty');
   }
+  isServerClosing = false;
 
   // The kernel reads NICK/USER from the store at connect time
   setNick(nick);
@@ -538,6 +565,8 @@ const runReconnect = async ({ announce = true, stsPort }: { announce?: boolean; 
     return false;
   }
 
+  // This attempt replaces a retry still waiting; if it fails, the close schedules the next one
+  cancelScheduledAttempt();
   setIsConnecting(true);
   try {
     await reconnectAs(stsPort === undefined ? server : withTLS(server, stsPort), nick, announce);

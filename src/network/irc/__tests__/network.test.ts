@@ -126,6 +126,14 @@ const flushPromises = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 
+const RECONNECT_DELAY_MS = 2000;
+const WATCHDOG_TIMEOUT_MS = 120 * 1000;
+
+const givenSavedServer = (): void => {
+  mockGetServer.mockReturnValue({ default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test.net:6667'] });
+  mockGetCurrentNick.mockReturnValue('testNick');
+};
+
 describe('network', () => {
   let network: typeof import('../network');
 
@@ -168,6 +176,7 @@ describe('network', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('on/off event handlers', () => {
@@ -193,6 +202,87 @@ describe('network', () => {
     it('should handle removing non-existent handler gracefully', () => {
       const handler = vi.fn();
       expect(() => network.off('non-existent', handler)).not.toThrow();
+    });
+  });
+
+  describe('a connection that closed on its own', () => {
+    it('should stop the watchdog and the keepalive', async () => {
+      givenSavedServer();
+      network.resetInactivityTimeout();
+      network.startKeepalive();
+      mockSendDirectRaw.mockClear();
+
+      network.stopConnectionTimers();
+      await vi.advanceTimersByTimeAsync(WATCHDOG_TIMEOUT_MS + RECONNECT_DELAY_MS);
+
+      expect(mockSendDirectRaw).not.toHaveBeenCalled();
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('should not reconnect when the server closed the link (QUIT, kill, ban)', async () => {
+      givenSavedServer();
+
+      network.expectServerClose();
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      expect(network.getIsReconnecting()).toBe(false);
+    });
+
+    it('should reconnect when the connection was lost without a word from the server', async () => {
+      givenSavedServer();
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
+      expect(mockSetAddMessageToAllChannels).toHaveBeenCalledWith(expect.objectContaining({ message: 'kernel.inactivityTimeoutReconnecting' }));
+    });
+
+    it('should not start the scheduled attempt over a Connect the user clicked meanwhile', async () => {
+      givenSavedServer();
+      network.reconnectUnlessServerClosed();
+
+      await network.ircReconnect();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
+    });
+
+    it('should wait for the browser to be online again instead of spending its retries', async () => {
+      givenSavedServer();
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+      expect(network.getIsReconnecting()).toBe(false);
+    });
+
+    it('should not reconnect behind the wizard', async () => {
+      givenSavedServer();
+      mockGetIsWizardCompleted.mockReturnValue(false);
+
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).not.toHaveBeenCalled();
+    });
+
+    it('should reconnect after a later loss once a new connection was opened', async () => {
+      givenSavedServer();
+      network.expectServerClose();
+      network.reconnectUnlessServerClosed();
+
+      network.ircConnect({ default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test.net:6667'] }, 'testNick');
+      await flushPromises();
+      mockInitDirectWebSocket.mockClear();
+      network.reconnectUnlessServerClosed();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAY_MS);
+
+      expect(mockInitDirectWebSocket).toHaveBeenCalledOnce();
     });
   });
 

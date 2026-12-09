@@ -26,7 +26,7 @@ export interface IrcEvent {
   line?: string;
 }
 
-// Self-initiated teardowns never reach handleDisconnected, so per-connection state is cleared here too
+// Per-connection state the kernel keeps, forgotten on every teardown
 onConnectionTornDown(() => {
   endAllSessions();
   clearIncomingState();
