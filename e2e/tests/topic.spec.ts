@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, testTag } from '../helpers';
 
@@ -18,18 +18,21 @@ test.afterEach(() => {
   bot.disconnect();
 });
 
+/** Joins a new channel, so the user is its first joiner and gets ops, and opens it */
+const joinOwnChannel = async (page: Page, channel: string): Promise<void> => {
+  const messageInput = page.locator('#message-input');
+  await messageInput.fill(`/join ${channel}`);
+  await messageInput.press('Enter');
+  await expect(page.getByRole('button', { name: channel, exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: channel, exact: true }).click();
+};
+
 test.describe('Topic', () => {
   test('edit topic as channel operator', async ({ page }) => {
     await page.goto('/');
     await connectViaWizard(page, `topic-op-${tag}`);
 
-    // Create a new channel where this user will be the first joiner (gets ops)
-    const messageInput = page.locator('#message-input');
-    await messageInput.fill(`/join #my-topic-chan-${tag}`);
-    await messageInput.press('Enter');
-
-    await expect(page.getByRole('button', { name: `#my-topic-chan-${tag}`, exact: true })).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: `#my-topic-chan-${tag}`, exact: true }).click();
+    await joinOwnChannel(page, `#my-topic-chan-${tag}`);
 
     // As op, the topic input should be an editable input field
     const topicInput = page.getByTestId('topic-input');
@@ -45,6 +48,25 @@ test.describe('Topic', () => {
 
     // Topic input should reflect the new value
     await expect(topicInput).toHaveValue('My new topic');
+  });
+
+  test('an unsaved edit stays with its channel when the next one has the same topic', async ({ page }) => {
+    await page.goto('/');
+    await connectViaWizard(page, `topic-same-${tag}`);
+    const first = `#topic-first-${tag}`;
+    const second = `#topic-second-${tag}`;
+    await joinOwnChannel(page, second);
+    await joinOwnChannel(page, first);
+
+    // Neither channel has a topic yet
+    const topicInput = page.getByTestId('topic-input');
+    await expect(topicInput).toBeVisible({ timeout: 10_000 });
+    await topicInput.fill('meant for the first channel');
+    await page.getByRole('button', { name: second, exact: true }).click();
+
+    await expect(page.getByTestId('chat-header-name')).toHaveText(second);
+    await expect(topicInput).toHaveValue('');
+    await expect(page.getByRole('button', { name: 'Save topic' })).toHaveCount(0);
   });
 
   test('topic is read-only without ops', async ({ page }) => {
