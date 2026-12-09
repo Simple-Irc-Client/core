@@ -3,8 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import WizardNetworks from '../WizardNetworks';
 import * as settingsStore from '@features/settings/store/settings';
 import * as bouncer from '@/network/irc/bouncer';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { clearBouncerNetworks, updateBouncerNetwork } from '@features/bouncer/store/bouncerNetworks';
+import { endIrcSession } from '@/network/irc/session';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -29,7 +30,7 @@ describe('WizardNetworks', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearBouncerNetworks();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['soju.im/bouncer-networks', 'soju.im/bouncer-networks-notify']);
   });
 

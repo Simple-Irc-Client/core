@@ -3,15 +3,15 @@
  */
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
-import { clearChannelWhoRequests, requestChannelWho } from '@/network/irc/kernel/core/who';
-import { clearAllBatches } from '@/network/irc/batch';
-import { clearLabels, createLabel, takeLabel } from '@/network/irc/labels';
+import { requestChannelWho } from '@/network/irc/kernel/core/who';
+import { createLabel, takeLabel } from '@/network/irc/labels';
 import * as channelsFile from '@features/channels/store/channels';
 import * as settingsFile from '@features/settings/store/settings';
 import * as usersFile from '@features/users/store/users';
 import * as networkFile from '@/network/irc/network';
 import { DEBUG_CHANNEL } from '@/config/config';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 const handle = (line: string): void => {
   new Kernel({ type: 'raw', line }).handle();
@@ -26,9 +26,7 @@ describe('kernel ircv3/labeledresponse', () => {
   const shownReplies = (): unknown[] => mockSetAddMessage.mock.calls.map(([message]) => message).filter((message) => message.target !== DEBUG_CHANNEL);
 
   beforeEach(() => {
-    clearLabels();
-    clearAllBatches();
-    clearChannelWhoRequests();
+    endIrcSession();
     mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#now-viewing');
     vi.spyOn(settingsFile, 'getUserModes').mockReturnValue(defaultUserModes);

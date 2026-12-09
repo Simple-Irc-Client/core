@@ -7,15 +7,16 @@ import * as settingsFile from '@features/settings/store/settings';
 import * as channelsFile from '@features/channels/store/channels';
 import * as usersFile from '@features/users/store/users';
 import * as networkFile from '@/network/irc/network';
-import { clearChannelWhoRequests, requestChannelWho } from '@/network/irc/kernel/core/who';
+import { requestChannelWho } from '@/network/irc/kernel/core/who';
 import { DEBUG_CHANNEL } from '@/config/config';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel core/who', () => {
   setupKernelTest();
 
   it('test raw 354 - WHOX reply', () => {
-    clearChannelWhoRequests();
+    endIrcSession();
     vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => false);
     const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
     const mockSetWhoUsers = vi.spyOn(usersFile, 'setWhoUsers').mockImplementation(() => {});
@@ -34,7 +35,7 @@ describe('kernel core/who', () => {
 
   describe('WHO sent after joining a channel', () => {
     beforeEach(() => {
-      clearChannelWhoRequests();
+      endIrcSession();
       vi.spyOn(settingsFile, 'getUserModes').mockReturnValue(defaultUserModes);
       vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#current');
     });
@@ -124,7 +125,7 @@ describe('kernel core/who', () => {
 
       requestChannelWho('#chan');
       new Kernel({ type: 'raw', line: ':server 352 me #chan ~alice host server alice H :0 Alice' }).handle();
-      clearChannelWhoRequests();
+      endIrcSession();
       requestChannelWho('#chan');
       new Kernel({ type: 'raw', line: ':server 315 me #chan :End of WHO list' }).handle();
 
@@ -143,17 +144,14 @@ describe('kernel core/who', () => {
       expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ target: '#current', message: '#chan: End of WHO list' }));
     });
 
-    it('forgets requests from a previous connection', () => {
+    it('forgets requests once the IRC session ends', () => {
       vi.spyOn(settingsFile, 'isSupportedOption').mockReturnValue(false);
       vi.spyOn(settingsFile, 'getCurrentNick').mockReturnValue('me');
-      vi.spyOn(settingsFile, 'getServer').mockReturnValue(undefined);
       vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
-      vi.spyOn(channelsFile, 'setAddChannel').mockImplementation(() => {});
-      vi.spyOn(settingsFile, 'setCurrentChannelName').mockImplementation(() => {});
       const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
 
       requestChannelWho('#chan');
-      new Kernel({ type: 'connect' }).handle();
+      endIrcSession();
       new Kernel({ type: 'raw', line: ':server 315 me #chan :End of WHO list' }).handle();
 
       expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ target: '#current', message: '#chan: End of WHO list' }));
@@ -175,7 +173,7 @@ describe('kernel core/who', () => {
 
   describe('WHO typed by the user', () => {
     beforeEach(() => {
-      clearChannelWhoRequests();
+      endIrcSession();
       vi.spyOn(settingsFile, 'getCurrentChannelName').mockReturnValue('#current');
     });
 

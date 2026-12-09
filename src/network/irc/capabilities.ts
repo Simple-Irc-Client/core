@@ -1,5 +1,7 @@
 // https://ircv3.net/specs/extensions/capability-negotiation.html
 
+import { defineSessionState } from '@/network/irc/session';
+
 export interface CapabilityState {
   available: Map<string, string>;
   requested: Set<string>;
@@ -69,75 +71,71 @@ export const createCapabilityState = (): CapabilityState => ({
   awaitingMoreCaps: false,
 });
 
-let capabilityState = createCapabilityState();
+const capabilityState = defineSessionState(createCapabilityState);
 
-export const getCapabilityState = (): CapabilityState => capabilityState;
-
-export const resetCapabilityState = (): void => {
-  capabilityState = createCapabilityState();
-};
+export const getCapabilityState = (): CapabilityState => capabilityState();
 
 export const startCapNegotiation = (): void => {
-  capabilityState.negotiating = true;
-  capabilityState.awaitingMoreCaps = false;
+  capabilityState().negotiating = true;
+  capabilityState().awaitingMoreCaps = false;
 };
 
 /** Registration's CAP negotiation is still open: CAP END has not been sent. */
-export const isCapNegotiating = (): boolean => capabilityState.negotiating;
+export const isCapNegotiating = (): boolean => capabilityState().negotiating;
 
 export const setAwaitingMoreCaps = (awaiting: boolean): void => {
-  capabilityState.awaitingMoreCaps = awaiting;
+  capabilityState().awaitingMoreCaps = awaiting;
 };
 
 export const addAvailableCapabilities = (caps: Record<string, string>): void => {
   for (const [key, value] of Object.entries(caps)) {
-    capabilityState.available.set(key, value);
+    capabilityState().available.set(key, value);
   }
 };
 
 export const markCapabilitiesRequested = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.requested.add(cap);
+    capabilityState().requested.add(cap);
   }
 };
 
 export const markCapabilitiesAcknowledged = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.acknowledged.add(cap);
+    capabilityState().acknowledged.add(cap);
   }
 };
 
 /** CAP DEL */
 export const removeCapabilities = (caps: string[]): void => {
   for (const cap of caps) {
-    capabilityState.available.delete(cap);
-    capabilityState.acknowledged.delete(cap);
+    capabilityState().available.delete(cap);
+    capabilityState().acknowledged.delete(cap);
   }
 };
 
 export const endCapNegotiation = (): void => {
-  capabilityState.negotiating = false;
-  capabilityState.awaitingMoreCaps = false;
+  capabilityState().negotiating = false;
+  capabilityState().awaitingMoreCaps = false;
 };
 
 export const isCapabilityAvailable = (cap: string): boolean => {
-  return capabilityState.available.has(cap);
+  return capabilityState().available.has(cap);
 };
 
 export const isCapabilityEnabled = (cap: string): boolean => {
-  return capabilityState.acknowledged.has(cap);
+  return capabilityState().acknowledged.has(cap);
 };
 
 /** e.g. sasl=PLAIN,EXTERNAL */
 export const getCapabilityValue = (cap: string): string | undefined => {
-  return capabilityState.available.get(cap);
+  return capabilityState().available.get(cap);
 };
 
 export const getCapabilitiesToRequest = (): string[] => {
   const toRequest: string[] = [];
 
   for (const cap of DESIRED_CAPABILITIES) {
-    if (capabilityState.available.has(cap) && !capabilityState.acknowledged.has(cap)) {
+    if (capabilityState().available.has(cap) && !capabilityState().acknowledged.has(cap)) {
       toRequest.push(cap);
     }
   }

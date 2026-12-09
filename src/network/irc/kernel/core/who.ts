@@ -6,6 +6,7 @@ import { getCaseMapping, getUserModes, isSupportedOption } from '@features/setti
 import { setWhoUsers, type WhoUser } from '@features/users/store/users';
 import { foldName } from '@shared/lib/caseMapping';
 import { MessageCategory } from '@shared/types';
+import { defineSessionState } from '@/network/irc/session';
 
 const RPL_ENDOFWHO = '315';
 const RPL_WHOREPLY = '352';
@@ -15,10 +16,10 @@ const RPL_WHOSPCRPL = '354';
 const WHOX_QUERY_TYPE = '152';
 
 /** Without labeled-response: channels with a WHO we sent ourselves (folded) */
-const ownWhoRequests = new Set<string>();
+const ownWhoRequests = defineSessionState(() => new Set<string>());
 
 /** Replies to our own WHO, per folded channel, applied together once it ends */
-const heldReplies = new Map<string, WhoUser[]>();
+const heldReplies = defineSessionState(() => new Map<string, WhoUser[]>());
 
 // Applied early so a server that never ends the WHO can't strand the replies
 const MAX_HELD_REPLIES = 1000;
@@ -28,7 +29,7 @@ const isOwnWhoReply = (ctx: IrcContext, channel: string): boolean => {
   if (ctx.request !== undefined) {
     return ctx.request.automatic === true;
   }
-  return ownWhoRequests.has(foldName(channel, getCaseMapping()));
+  return ownWhoRequests().has(foldName(channel, getCaseMapping()));
 };
 
 /** Fetches host, realname, away status (and account, with WHOX) of everyone in a channel we joined. */
@@ -36,14 +37,8 @@ export const requestChannelWho = (channel: string): void => {
   const command = isSupportedOption('WHOX') ? `WHO ${channel} %chtsunfra,${WHOX_QUERY_TYPE}` : `WHO ${channel}`;
   const labeled = ircSendCommand(command, { automatic: true });
   if (!labeled) {
-    ownWhoRequests.add(foldName(channel, getCaseMapping()));
+    ownWhoRequests().add(foldName(channel, getCaseMapping()));
   }
-};
-
-/** Replies to requests from a previous connection never arrive. */
-export const clearChannelWhoRequests = (): void => {
-  ownWhoRequests.clear();
-  heldReplies.clear();
 };
 
 interface WhoReply {
@@ -73,8 +68,8 @@ const holdWhoReply = ({ channel, nick, ident, hostname, flags, realname, account
   }
 
   const key = foldName(channel, getCaseMapping());
-  const replies = heldReplies.get(key) ?? [];
-  heldReplies.set(key, replies);
+  const replies = heldReplies().get(key) ?? [];
+  heldReplies().set(key, replies);
   replies.push({
     nick,
     ident,
@@ -94,8 +89,8 @@ const holdWhoReply = ({ channel, nick, ident, hostname, flags, realname, account
 
 const applyHeldReplies = (channel: string): void => {
   const key = foldName(channel, getCaseMapping());
-  const replies = heldReplies.get(key);
-  heldReplies.delete(key);
+  const replies = heldReplies().get(key);
+  heldReplies().delete(key);
   if (replies !== undefined) {
     setWhoUsers(replies);
   }
@@ -167,7 +162,7 @@ export const onRaw315 = (ctx: IrcContext): void => {
   const target = ctx.line[0];
 
   if (target !== undefined && isOwnWhoReply(ctx, target)) {
-    ownWhoRequests.delete(foldName(target, getCaseMapping()));
+    ownWhoRequests().delete(foldName(target, getCaseMapping()));
     applyHeldReplies(target);
     return;
   }

@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { clearLabels, createLabel, takeLabel } from '../labels';
+import { createLabel, takeLabel } from '../labels';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('labels', () => {
   beforeEach(() => {
-    clearLabels();
+    endIrcSession();
   });
 
   it('generates unique labels', () => {
@@ -49,7 +50,7 @@ describe('labels', () => {
   it('forgets everything on clear', () => {
     const label = createLabel({ window: '#chan' });
 
-    clearLabels();
+    endIrcSession();
 
     expect(takeLabel(label)).toBeUndefined();
   });

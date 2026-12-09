@@ -13,36 +13,12 @@ vi.mock('@/network/encryption', () => ({
   decryptString: (str: string) => mockDecryptString(str),
 }));
 
-import {
-  encodeSaslPlain,
-  chunkSaslPayload,
-  handleSaslChallenge,
-  getSaslState,
-  setSaslState,
-  setSaslCredentials,
-  clearSaslCredentials,
-  getSaslAccount,
-  getSaslPassword,
-  getAuthenticatedAccount,
-  setAuthenticatedAccount,
-  resetSaslState,
-  isSaslInProgress,
-  isSaslComplete,
-  getNickServFallbackCredentials,
-  restoreSaslCredentials,
-  forgetSessionCredentials,
-  isIdentifySent,
-  markIdentifySent,
-  beginSaslExchange,
-  canFallBackToPlain,
-  chooseSaslMechanism,
-  collectSaslChunk,
-  fallBackToPlain,
-} from '../sasl';
+import { encodeSaslPlain, chunkSaslPayload, handleSaslChallenge, getSaslState, setSaslState, setSaslCredentials, clearSaslCredentials, getSaslAccount, getSaslPassword, getAuthenticatedAccount, setAuthenticatedAccount, isSaslInProgress, isSaslComplete, getNickServFallbackCredentials, restoreSaslCredentials, forgetSessionCredentials, isIdentifySent, markIdentifySent, beginSaslExchange, canFallBackToPlain, chooseSaslMechanism, collectSaslChunk, fallBackToPlain } from '../sasl';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('sasl', () => {
   beforeEach(() => {
-    resetSaslState();
+    endIrcSession();
     forgetSessionCredentials();
     mockIsEncryptionAvailable.mockReturnValue(true);
     mockInitSessionEncryption.mockClear();
@@ -181,7 +157,7 @@ describe('sasl', () => {
       setAuthenticatedAccount('account');
       markIdentifySent();
 
-      resetSaslState();
+      endIrcSession();
 
       expect(getSaslState()).toBe('none');
       expect(getAuthenticatedAccount()).toBeNull();
@@ -303,7 +279,7 @@ describe('sasl', () => {
       expect(canFallBackToPlain()).toBe(false);
       expect(beginSaslExchange('PLAIN,SCRAM-SHA-256')).toBe('PLAIN');
 
-      resetSaslState();
+      endIrcSession();
       expect(beginSaslExchange('PLAIN,SCRAM-SHA-256')).toBe('SCRAM-SHA-256');
     });
 
@@ -367,7 +343,7 @@ describe('sasl', () => {
 
       for (let reconnect = 0; reconnect < 3; reconnect++) {
         setSaslState('success');
-        resetSaslState();
+        endIrcSession();
         await expect(restoreSaslCredentials()).resolves.toBe(true);
       }
       expect(getSaslAccount()).toBe('user');

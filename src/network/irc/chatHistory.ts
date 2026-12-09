@@ -7,6 +7,7 @@ import { getCategory, getMessages } from '@features/channels/store/channels';
 import { getCaseMapping, getChatHistoryLimit, getCurrentNick, isSameName } from '@features/settings/store/settings';
 import { foldName } from '@shared/lib/caseMapping';
 import { ChannelCategory, type Message } from '@shared/types';
+import { defineSessionState } from '@/network/irc/session';
 
 const PAGE_SIZE = 50;
 
@@ -28,12 +29,16 @@ interface PendingRequest {
   before?: HistoryAnchor;
 }
 
-/** One request per window at a time, so a chathistory batch for a window answers its request */
-const pending = new Map<string, PendingRequest>();
-/** The server has nothing older than this */
-const historyStart = new Map<string, number>();
-/** Whether the server tags history with msgids, so stored message ids can anchor a request */
-let serverHasMsgids = false;
+interface HistoryRequests {
+  /** One request per window at a time, so a chathistory batch for a window answers its request */
+  pending: Map<string, PendingRequest>;
+  /** The server has nothing older than this */
+  historyStart: Map<string, number>;
+  /** Whether the server tags history with msgids, so stored message ids can anchor a request */
+  serverHasMsgids: boolean;
+}
+
+const historyRequests = defineSessionState<HistoryRequests>(() => ({ pending: new Map(), historyStart: new Map(), serverHasMsgids: false }));
 
 const keyOf = (target: string): string => foldName(target, getCaseMapping());
 
@@ -51,7 +56,7 @@ const fromServer = (target: string): HistoryAnchor[] => {
       const nick = typeof message.nick === 'string' ? message.nick : message.nick?.nick;
       return nick !== undefined && !isSameName(nick, myNick);
     })
-    .map((message) => ({ time: Date.parse(message.time), msgid: serverHasMsgids ? message.id : undefined }))
+    .map((message) => ({ time: Date.parse(message.time), msgid: historyRequests().serverHasMsgids ? message.id : undefined }))
     .filter((anchor) => !Number.isNaN(anchor.time));
 };
 
@@ -68,7 +73,7 @@ const referenceTo = (subcommand: 'LATEST' | 'BEFORE', anchor: HistoryAnchor | un
 
 const send = (target: string, subcommand: 'LATEST' | 'BEFORE', anchor: HistoryAnchor | undefined, request: Omit<PendingRequest, 'limit'>): void => {
   const limit = pageSize();
-  pending.set(keyOf(target), { ...request, limit });
+  historyRequests().pending.set(keyOf(target), { ...request, limit });
   ircRequestChatHistory(target, subcommand, referenceTo(subcommand, anchor), limit);
 };
 
@@ -90,7 +95,7 @@ export const requestOlderHistory = (target: string): boolean => {
   if (!isCapabilityEnabled('draft/chathistory') || (category !== ChannelCategory.channel && category !== ChannelCategory.priv)) {
     return false;
   }
-  if (pending.has(key)) {
+  if (historyRequests().pending.has(key)) {
     return true;
   }
   if (getMessages(target).length + pageSize() > maxViewedMessages) {
@@ -98,7 +103,7 @@ export const requestOlderHistory = (target: string): boolean => {
   }
   // Shown in the server's order, so the first is the oldest
   const [oldest] = fromServer(target);
-  if (oldest === undefined || oldest.time <= (historyStart.get(key) ?? Number.NEGATIVE_INFINITY)) {
+  if (oldest === undefined || oldest.time <= (historyRequests().historyStart.get(key) ?? Number.NEGATIVE_INFINITY)) {
     return false;
   }
   send(target, 'BEFORE', oldest, { fetched: 0, before: oldest });
@@ -106,17 +111,17 @@ export const requestOlderHistory = (target: string): boolean => {
 };
 
 /** The message the window's outstanding request asked for history before */
-export const pendingHistoryAnchor = (target: string): string | undefined => pending.get(keyOf(target))?.before?.msgid;
+export const pendingHistoryAnchor = (target: string): string | undefined => historyRequests().pending.get(keyOf(target))?.before?.msgid;
 
 /** The window's chathistory batch ended: `count` messages, the first (oldest) of them `oldest` */
 export const onHistoryBatch = (target: string, count: number, oldest: HistoryAnchor | undefined): void => {
   const key = keyOf(target);
-  const request = pending.get(key);
+  const request = historyRequests().pending.get(key);
   if (request === undefined) {
     return;
   }
-  pending.delete(key);
-  serverHasMsgids ||= oldest?.msgid !== undefined;
+  historyRequests().pending.delete(key);
+  historyRequests().serverHasMsgids ||= oldest?.msgid !== undefined;
 
   const reached = oldest ?? request.before;
   // By time alone, a full page within the anchor's millisecond can't be paged past
@@ -127,7 +132,7 @@ export const onHistoryBatch = (target: string, count: number, oldest: HistoryAnc
     // A LATEST bounded by `since` returns only what is newer, which says nothing about where history starts
     const boundedLatest = request.since !== undefined && request.before === undefined;
     if (!boundedLatest) {
-      historyStart.set(key, reached?.time ?? Number.POSITIVE_INFINITY);
+      historyRequests().historyStart.set(key, reached?.time ?? Number.POSITIVE_INFINITY);
     }
     return;
   }
@@ -142,13 +147,7 @@ export const onHistoryBatch = (target: string, count: number, oldest: HistoryAnc
 /** FAIL CHATHISTORY: asking again would fail the same way */
 export const onHistoryFailed = (target: string): void => {
   const key = keyOf(target);
-  if (pending.delete(key)) {
-    historyStart.set(key, Number.POSITIVE_INFINITY);
+  if (historyRequests().pending.delete(key)) {
+    historyRequests().historyStart.set(key, Number.POSITIVE_INFINITY);
   }
-};
-
-export const clearHistoryRequests = (): void => {
-  pending.clear();
-  historyStart.clear();
-  serverHasMsgids = false;
 };

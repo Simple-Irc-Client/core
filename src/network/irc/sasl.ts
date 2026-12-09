@@ -3,6 +3,7 @@
 import { encryptString, decryptString, isEncryptionAvailable, initSessionEncryption } from '@/network/encryption';
 import { parseSaslMechanisms } from '@/network/irc/capabilities';
 import { createScramClient, ScramError, type ScramClient } from '@/network/irc/scram';
+import { defineSessionState } from '@/network/irc/session';
 
 export type SaslMechanism = 'PLAIN' | 'EXTERNAL' | 'SCRAM-SHA-256';
 
@@ -16,20 +17,39 @@ const SASL_CHUNK_SIZE = 400;
 
 export type SaslState = 'none' | 'requested' | 'authenticating' | 'success' | 'failed';
 
-let saslState: SaslState = 'none';
-let saslMechanism: SaslMechanism = 'PLAIN';
-/** PLAIN was tried after SCRAM failed on this connection: it gets no second fallback */
-let hasFallenBackToPlain = false;
-let scramClient: ScramClient | undefined;
-/** The server's AUTHENTICATE chunks received so far */
-let receivedPayload = '';
-/** Moves on with every new exchange, so an answer computed for an earlier one is dropped */
+interface SaslLogin {
+  state: SaslState;
+  mechanism: SaslMechanism;
+  /** PLAIN was tried after SCRAM failed on this connection: it gets no second fallback */
+  hasFallenBackToPlain: boolean;
+  scramClient: ScramClient | undefined;
+  /** The server's AUTHENTICATE chunks received so far */
+  receivedPayload: string;
+  authenticatedAccount: string | null;
+  /** NickServ IDENTIFY went out on this connection, as SASL's fallback or by the user */
+  identifySent: boolean;
+}
+
+/** Moves on with every new exchange and session, so an answer computed for an earlier one is dropped */
 let exchange = 0;
+
+const login = defineSessionState<SaslLogin>(
+  () => ({
+    state: 'none',
+    mechanism: 'PLAIN',
+    hasFallenBackToPlain: false,
+    scramClient: undefined,
+    receivedPayload: '',
+    authenticatedAccount: null,
+    identifySent: false,
+  }),
+  () => {
+    exchange += 1;
+  },
+);
+
 let saslAccount: string | null = null;
 let saslPassword: string | null = null;
-let authenticatedAccount: string | null = null;
-/** NickServ IDENTIFY went out on this connection, as SASL's fallback or by the user */
-let identifySent = false;
 
 /** Encrypted copy of the credentials, kept for every reconnect until the session ends */
 let sessionCredentials: { account: string; password: string } | null = null;
@@ -38,39 +58,40 @@ let pendingSave: Promise<void> | null = null;
 /** Moves on whenever the credentials change or are forgotten, so an older encryption can't land late */
 let credentialsVersion = 0;
 
-export const getSaslState = (): SaslState => saslState;
+export const getSaslState = (): SaslState => login().state;
 
 export const setSaslState = (state: SaslState): void => {
-  saslState = state;
+  login().state = state;
 
   // Plaintext leaves memory once SASL completes; the encrypted copy stays for reconnects
   if (state === 'success' || state === 'failed') {
     saslAccount = null;
     saslPassword = null;
-    scramClient = undefined;
+    login().scramClient = undefined;
   }
 };
 
-export const getSaslMechanism = (): SaslMechanism => saslMechanism;
+export const getSaslMechanism = (): SaslMechanism => login().mechanism;
 
 export const chooseSaslMechanism = (advertised: string | undefined): 'SCRAM-SHA-256' | 'PLAIN' =>
   parseSaslMechanisms(advertised ?? '').includes('SCRAM-SHA-256') ? 'SCRAM-SHA-256' : 'PLAIN';
 
 /** Starts an exchange with the best mechanism the server offers; PLAIN once SCRAM has failed on this connection */
 export const beginSaslExchange = (advertised: string | undefined): SaslMechanism => {
-  saslMechanism = hasFallenBackToPlain ? 'PLAIN' : chooseSaslMechanism(advertised);
-  saslState = 'requested';
-  scramClient = undefined;
-  receivedPayload = '';
+  const current = login();
+  current.mechanism = current.hasFallenBackToPlain ? 'PLAIN' : chooseSaslMechanism(advertised);
+  current.state = 'requested';
+  current.scramClient = undefined;
+  current.receivedPayload = '';
   exchange += 1;
-  return saslMechanism;
+  return current.mechanism;
 };
 
 /** A SCRAM login the server refused can still go through with PLAIN, once (accounts without SCRAM credentials) */
-export const canFallBackToPlain = (): boolean => saslMechanism === 'SCRAM-SHA-256' && !hasFallenBackToPlain && isSaslInProgress();
+export const canFallBackToPlain = (): boolean => login().mechanism === 'SCRAM-SHA-256' && !login().hasFallenBackToPlain && isSaslInProgress();
 
 export const fallBackToPlain = (): SaslMechanism => {
-  hasFallenBackToPlain = true;
+  login().hasFallenBackToPlain = true;
   return beginSaslExchange(undefined);
 };
 
@@ -78,19 +99,20 @@ export const getSaslExchange = (): number => exchange;
 
 /** The whole payload once its last chunk is in, undefined while more are to come */
 export const collectSaslChunk = (chunk: string): string | undefined => {
+  const current = login();
   if (chunk.length === SASL_CHUNK_SIZE) {
-    receivedPayload += chunk;
+    current.receivedPayload += chunk;
     return undefined;
   }
-  const payload = chunk === '+' && receivedPayload !== '' ? receivedPayload : receivedPayload + chunk;
-  receivedPayload = '';
+  const payload = chunk === '+' && current.receivedPayload !== '' ? current.receivedPayload : current.receivedPayload + chunk;
+  current.receivedPayload = '';
   return payload;
 };
 
-export const getAuthenticatedAccount = (): string | null => authenticatedAccount;
+export const getAuthenticatedAccount = (): string | null => login().authenticatedAccount;
 
 export const setAuthenticatedAccount = (account: string | null): void => {
-  authenticatedAccount = account;
+  login().authenticatedAccount = account;
 };
 
 /** Also keeps an encrypted copy for the reconnects of this session. */
@@ -119,26 +141,14 @@ export const clearSaslCredentials = (): void => {
 };
 
 export const markIdentifySent = (): void => {
-  identifySent = true;
+  login().identifySent = true;
 };
 
-export const isIdentifySent = (): boolean => identifySent;
+export const isIdentifySent = (): boolean => login().identifySent;
 
 export const getSaslAccount = (): string | null => saslAccount;
 
 export const getSaslPassword = (): string | null => saslPassword;
-
-export const resetSaslState = (): void => {
-  saslState = 'none';
-  saslMechanism = 'PLAIN';
-  hasFallenBackToPlain = false;
-  scramClient = undefined;
-  receivedPayload = '';
-  exchange += 1;
-  authenticatedAccount = null;
-  identifySent = false;
-  // Credentials are kept for reconnect
-};
 
 /** SASL sends text as UTF-8; btoa alone takes only Latin-1 */
 const encodeBase64Utf8 = (text: string): string => btoa(String.fromCodePoint(...new TextEncoder().encode(text)));
@@ -185,9 +195,11 @@ const answerScram = async (challenge: string): Promise<SaslAnswer> => {
     if (!saslAccount || !saslPassword) {
       return { kind: 'abort', reason: 'noCredentials' };
     }
-    scramClient = createScramClient(saslAccount, saslPassword);
+    const scramClient = createScramClient(saslAccount, saslPassword);
+    login().scramClient = scramClient;
     return respondWith(scramClient.clientFirst);
   }
+  const { scramClient } = login();
   if (scramClient === undefined) {
     return { kind: 'abort', reason: 'unexpected' };
   }
@@ -218,11 +230,13 @@ export const handleSaslChallenge = async (challenge: string, mechanism: SaslMech
 };
 
 export const isSaslInProgress = (): boolean => {
-  return saslState === 'requested' || saslState === 'authenticating';
+  const { state } = login();
+  return state === 'requested' || state === 'authenticating';
 };
 
 export const isSaslComplete = (): boolean => {
-  return saslState === 'success' || saslState === 'failed';
+  const { state } = login();
+  return state === 'success' || state === 'failed';
 };
 
 /** Puts the session's credentials back in memory for a new connection; false when there are none. */
@@ -250,7 +264,7 @@ export const forgetSessionCredentials = (): void => {
 };
 
 export const getNickServFallbackCredentials = (): { account: string; password: string } | null => {
-  if (saslState !== 'success' && saslAccount && saslPassword) {
+  if (login().state !== 'success' && saslAccount && saslPassword) {
     return { account: saslAccount, password: saslPassword };
   }
   return null;

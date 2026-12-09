@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useCanReact } from '../useCanReact';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { E2eeState, getSessionKey, useE2eeStore } from '@features/e2ee/store/e2ee';
 import { useSettingsStore } from '@features/settings/store/settings';
 import { type E2eeSession } from '@features/e2ee/store/e2ee';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('useCanReact', () => {
   beforeEach(() => {
@@ -14,7 +15,7 @@ describe('useCanReact', () => {
   });
 
   afterEach(() => {
-    resetCapabilityState();
+    endIrcSession();
   });
 
   it('allows reactions on a connection with message-tags', () => {
@@ -28,7 +29,7 @@ describe('useCanReact', () => {
   });
 
   it('does not without message-tags', () => {
-    resetCapabilityState();
+    endIrcSession();
 
     expect(renderHook(() => useCanReact('#sic')).result.current).toBe(false);
   });

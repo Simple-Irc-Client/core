@@ -6,14 +6,14 @@ import { Kernel } from '@/network/irc/kernel';
 import * as channelsFile from '@features/channels/store/channels';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
-import { clearBouncerBind } from '@/network/irc/bouncer';
-import { markCapabilitiesAcknowledged, resetCapabilityState, startCapNegotiation } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged, startCapNegotiation } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as settingsFile from '@features/settings/store/settings';
 import * as scramFile from '@/network/irc/scram';
 import i18next from '@/app/i18n';
-import { beginSaslExchange, getSaslState, resetSaslState, setSaslCredentials } from '@/network/irc/sasl';
+import { beginSaslExchange, getSaslState, setSaslCredentials } from '@/network/irc/sasl';
 import { startSaslAuthentication } from '@/network/irc/kernel/ircv3/cap';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel ircv3/sasl', () => {
   setupKernelTest();
@@ -41,8 +41,7 @@ describe('kernel ircv3/sasl', () => {
       bouncer: { account: 'alice', encryptedPassword: 'x', networkId: '1' },
     }));
     const send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
-    clearBouncerBind();
-    resetCapabilityState();
+    endIrcSession();
     startCapNegotiation();
     markCapabilitiesAcknowledged(['sasl', 'soju.im/bouncer-networks']);
 
@@ -81,9 +80,8 @@ describe('kernel ircv3/sasl', () => {
         shown.push(message.message);
       });
       vi.spyOn(scramFile, 'createScramClient').mockImplementation((username, password) => realCreateScramClient(username, password, RFC_NONCE));
-      resetCapabilityState();
+      endIrcSession();
       startCapNegotiation();
-      resetSaslState();
       setSaslCredentials('user', 'pencil');
       markCapabilitiesAcknowledged(['sasl']);
     });

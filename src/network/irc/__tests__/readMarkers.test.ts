@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '../capabilities';
+import { markCapabilitiesAcknowledged } from '../capabilities';
 import * as networkFile from '../network';
-import { clearReadMarkers, getReadMarker, markRead, markReadSoon, noteShownMessage, setReadMarker } from '../readMarkers';
+import { getReadMarker, markRead, markReadSoon, noteShownMessage, setReadMarker } from '../readMarkers';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('readMarkers', () => {
   let send: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    clearReadMarkers();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['draft/read-marker']);
     send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
   });
@@ -62,7 +62,7 @@ describe('readMarkers', () => {
   });
 
   it('sends nothing when the server does not support read markers', () => {
-    resetCapabilityState();
+    endIrcSession();
     noteShownMessage('#chan', '2026-10-22T10:00:00.000Z');
 
     markRead('#chan');
@@ -115,9 +115,10 @@ describe('readMarkers', () => {
       noteShownMessage('#chan', '2026-10-22T10:00:00.000Z');
       markReadSoon('#chan');
 
-      clearReadMarkers();
-      vi.advanceTimersByTime(2000);
+      endIrcSession();
 
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(2000);
       expect(send).not.toHaveBeenCalled();
       expect(getReadMarker('#chan')).toBeUndefined();
     });

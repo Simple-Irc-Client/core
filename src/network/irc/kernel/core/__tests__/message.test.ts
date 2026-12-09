@@ -11,14 +11,14 @@ import * as networkFile from '@/network/irc/network';
 import * as notificationsFile from '@/runtime/notifications';
 import * as soundsFile from '@features/sounds/sounds';
 import * as attentionFile from '@/runtime/attention';
-import { clearReadMarkers } from '@/network/irc/readMarkers';
-import { clearServiceRequests, noteServiceRequest } from '@/network/irc/serviceRequests';
+import { noteServiceRequest } from '@/network/irc/serviceRequests';
 import { createLabel } from '@/network/irc/labels';
 import * as awayMessagesFile from '@features/channels/store/awayMessages';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory } from '@shared/types';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
 import * as e2eeStoreFile from '@features/e2ee/store/e2ee';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel core/message', () => {
   setupKernelTest();
@@ -934,7 +934,7 @@ describe('kernel core/message', () => {
     };
 
     beforeEach(() => {
-      clearServiceRequests();
+      endIrcSession();
     });
 
     it('should send what services say unasked to Status', () => {
@@ -1137,7 +1137,7 @@ describe('kernel core/message', () => {
   describe('Read marker (draft/read-marker)', () => {
     beforeEach(() => {
       vi.useFakeTimers();
-      clearReadMarkers();
+      endIrcSession();
     });
 
     afterEach(() => {

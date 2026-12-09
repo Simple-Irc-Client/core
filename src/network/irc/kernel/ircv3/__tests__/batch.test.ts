@@ -11,10 +11,10 @@ import * as networkFile from '@/network/irc/network';
 import * as notificationsFile from '@/runtime/notifications';
 import * as chatHistoryFile from '@/network/irc/chatHistory';
 import { DEBUG_CHANNEL } from '@/config/config';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
-import { clearReadMarkers } from '@/network/irc/readMarkers';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { type Message, MessageCategory } from '@shared/types';
 import { defaultUserModes, setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel ircv3/batch', () => {
   setupKernelTest();
@@ -218,8 +218,7 @@ describe('kernel ircv3/batch', () => {
 
     describe('with a read marker', () => {
       beforeEach(() => {
-        clearReadMarkers();
-        resetCapabilityState();
+        endIrcSession();
         markCapabilitiesAcknowledged(['draft/read-marker']);
       });
 

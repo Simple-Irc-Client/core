@@ -7,6 +7,7 @@ import * as settingsFile from '@features/settings/store/settings';
 import * as channelsFile from '@features/channels/store/channels';
 import * as friendsFile from '@features/friends/friends';
 import * as networkFile from '@/network/irc/network';
+import * as sessionFile from '@/network/irc/session';
 import * as e2eeSessionFile from '@features/e2ee/session';
 import {
   beginGatewayConnection,
@@ -31,7 +32,7 @@ describe('kernel gateway hello', () => {
     vi.spyOn(settingsFile, 'getCurrentNick').mockImplementation(() => 'TestNick');
     vi.spyOn(settingsFile, 'getServer').mockImplementation(() => undefined);
     vi.spyOn(channelsFile, 'setAddMessageToAllChannels').mockImplementation(() => {});
-    vi.spyOn(networkFile, 'resetConnectionState').mockImplementation(() => {});
+    vi.spyOn(sessionFile, 'endIrcSession').mockImplementation(() => {});
     send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
   });
 
@@ -87,7 +88,7 @@ describe('kernel gateway hello', () => {
   });
 
   it('ends encrypted conversations with the connection when there is no gateway session', () => {
-    vi.mocked(networkFile.resetConnectionState).mockRestore();
+    vi.mocked(sessionFile.endIrcSession).mockRestore();
     const endSessions = vi.spyOn(e2eeSessionFile, 'endAllSessions').mockImplementation(() => {});
 
     new Kernel({ type: 'close' }).handle();
@@ -126,7 +127,7 @@ describe('kernel gateway hello', () => {
 
     raw(':sic-gateway SESSION token-2');
 
-    expect(networkFile.resetConnectionState).toHaveBeenCalled();
+    expect(sessionFile.endIrcSession).toHaveBeenCalled();
     expect(sentLines()).toEqual(['CAP LS 302', 'NICK TestNick', 'USER TestNick 0 * :TestNick']);
     expect(beginGatewayConnection(true, target).query).toEqual({ resume: 'token-2', since: '0' });
   });

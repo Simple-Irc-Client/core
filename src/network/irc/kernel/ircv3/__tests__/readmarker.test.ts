@@ -3,14 +3,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as attentionFile from '@/runtime/attention';
-import { clearReadMarkers, getReadMarker, noteShownMessage } from '@/network/irc/readMarkers';
+import { getReadMarker, noteShownMessage } from '@/network/irc/readMarkers';
 import * as channelsFile from '@features/channels/store/channels';
 import * as settingsFile from '@features/settings/store/settings';
 import { type Message, MessageCategory } from '@shared/types';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 const message = (id: string, time: string, fields: Partial<Message> = {}): Message => ({
   id,
@@ -41,8 +42,7 @@ describe('kernel ircv3/readmarker', () => {
   };
 
   beforeEach(() => {
-    clearReadMarkers();
-    resetCapabilityState();
+    endIrcSession();
     markCapabilitiesAcknowledged(['draft/read-marker']);
   });
 

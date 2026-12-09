@@ -12,6 +12,7 @@ import * as saslFile from '@/network/irc/sasl';
 import * as stsStoreFile from '@/network/irc/store/stsStore';
 import { DEBUG_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
+import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel ircv3/cap', () => {
   setupKernelTest();
@@ -165,7 +166,7 @@ describe('kernel ircv3/cap', () => {
       vi.spyOn(settingsFile, 'getIsConnected').mockImplementation(() => false);
       const mockIrcSendCommand = vi.spyOn(networkFile, 'ircSendCommand').mockImplementation(() => true);
       const mockIrcSendRawMessage = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
-      capabilitiesFile.resetCapabilityState();
+      endIrcSession();
       capabilitiesFile.startCapNegotiation();
 
       new Kernel({ type: 'raw', line: ':ergo.test CAP * ACK :draft/pre-away labeled-response batch' }).handle();
@@ -211,9 +212,8 @@ describe('kernel ircv3/cap', () => {
     const sent = (mockSend: ReturnType<typeof stubOutput>): string[] => mockSend.mock.calls.map(([line]) => line);
 
     afterEach(() => {
-      capabilitiesFile.resetCapabilityState();
+      endIrcSession();
       saslFile.clearSaslCredentials();
-      saslFile.resetSaslState();
     });
 
     it('treats a capability acknowledged after registration as just enabled', () => {

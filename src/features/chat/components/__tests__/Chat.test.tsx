@@ -9,12 +9,13 @@ import * as chatHistoryFile from '@/network/irc/chatHistory';
 import { MessageCategory, type Message, type User } from '@shared/types';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged } from '@/network/irc/capabilities';
 import { clearAllReplies, getReplyTo } from '@features/replies/store/replyTo';
 import { useGoToMessageStore } from '@features/chat/store/goToMessage';
 import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
 import { useUsersStore } from '@features/users/store/users';
 import * as network from '@/network/irc/network';
+import { endIrcSession } from '@/network/irc/session';
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -2103,7 +2104,7 @@ describe('Chat tests', () => {
     });
 
     afterEach(() => {
-      resetCapabilityState();
+      endIrcSession();
     });
 
     it('offers to react to a message the server gave a msgid', () => {
@@ -2161,7 +2162,7 @@ describe('Chat tests', () => {
     });
 
     afterEach(() => {
-      resetCapabilityState();
+      endIrcSession();
       useUsersStore.setState({ users: [] });
     });
 
@@ -2220,7 +2221,7 @@ describe('Chat tests', () => {
       ['in Status', [], { messages: [{ ...ownMessage, target: STATUS_CHANNEL }], currentChannelName: STATUS_CHANNEL }],
     ])('does not offer to delete %s', (_case, flags, mocks, withoutCapability = false) => {
       if (withoutCapability) {
-        resetCapabilityState();
+        endIrcSession();
       }
       asMember(flags);
       setupMocks(mocks);

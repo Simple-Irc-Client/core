@@ -2,9 +2,10 @@ import { defaultQuitMessage, localBackendHost, localBackendPort, localBackendPat
 import { type Server } from './servers';
 import { parseServer } from './helpers';
 import { formatHostPort } from './hostPort';
-import { resetCapabilityState, isCapabilityEnabled } from './capabilities';
-import { setSaslCredentials, resetSaslState, forgetSessionCredentials, restoreSaslCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
-import { clearServiceRequests, noteServiceRequest } from './serviceRequests';
+import { isCapabilityEnabled } from './capabilities';
+import { setSaslCredentials, forgetSessionCredentials, restoreSaslCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
+import { noteServiceRequest } from './serviceRequests';
+import { endIrcSession } from './session';
 import { serviceMessage } from './services';
 import { setCurrentConnectionInfo, resetSTSSessionState } from './sts';
 import { getSTSPolicy, hasValidSTSPolicy } from './store/stsStore';
@@ -24,8 +25,7 @@ import {
   setDirectEventCallback,
   setDirectEncryption,
 } from './transport';
-import { clearAllBatches } from './batch';
-import { clearLabels, createLabel, type LabeledRequest } from './labels';
+import { createLabel, type LabeledRequest } from './labels';
 import { beginGatewayConnection, forgetGatewaySession, hasGatewaySession } from './gatewaySession';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -146,9 +146,9 @@ const handleInactivityTimeout = (): void => {
 
   // Silently: no stale 'close' reaches the kernel mid-reconnect
   disconnectDirect();
-  // A gateway session is resumed with its per-connection state, or reconnectAs resets it
+  // A gateway session is resumed with its per-connection state, or reconnectAs ends it
   if (!hasGatewaySession()) {
-    resetConnectionState();
+    endIrcSession();
   }
   setIsConnecting(false);
   setIsConnected(false);
@@ -225,19 +225,6 @@ export const off = (eventName: string, callback: (data: any) => void): void => {
   }
 };
 
-// Notified by resetConnectionState, for per-connection state kept outside this module, like E2EE sessions
-const connectionTornDownListeners: (() => void)[] = [];
-
-export const onConnectionTornDown = (listener: () => void): void => {
-  connectionTornDownListeners.push(listener);
-};
-
-const notifyConnectionTornDown = (): void => {
-  for (const listener of connectionTornDownListeners) {
-    listener();
-  }
-};
-
 export const isConnected = (): boolean => {
   return isDirectConnected();
 };
@@ -266,17 +253,7 @@ export const endIrcConnection = (): void => {
   forgetGatewaySession();
 
   disconnectDirect();
-  resetConnectionState();
-};
-
-/** The one place every teardown forgets what belonged to the IRC connection; the session's credentials are kept. */
-export const resetConnectionState = (): void => {
-  resetCapabilityState();
-  resetSaslState();
-  clearAllBatches();
-  clearLabels();
-  clearServiceRequests();
-  notifyConnectionTornDown();
+  endIrcSession();
 };
 
 /** `resumeGatewaySession` reattaches to the IRC connection the gateway kept for this page, if it still has it. */
@@ -601,7 +578,7 @@ const reconnectAs = async (server: Server, nick: string, announce: boolean): Pro
     return;
   }
 
-  resetConnectionState();
+  endIrcSession();
   ircConnect(server, nick);
 };
 
