@@ -84,7 +84,7 @@ import {
   setSession,
   clearSessions,
 } from './store/e2ee';
-import { getPeerKey, getPin, putPin, setPinVerified } from './store/pins';
+import { getPeerKey, getPin, putPin, setPinVerified, type E2eePin } from './store/pins';
 
 // Covers the peer's human reaction time (15s was too tight). Only changes the UI: a late ACCEPT still completes
 const OFFER_TIMEOUT_MS = 60_000;
@@ -125,8 +125,18 @@ const getNetwork = (): string => {
   return network && network.length > 0 ? network : 'default';
 };
 
-/** Account where known, nick otherwise. */
-const peerKeyFor = (nick: string): string => getPeerKey(nick, getUser(nick)?.account);
+/** Where a peer's pins are kept: under their services account when known, and always under their nick. */
+const peerKeysFor = (nick: string): string[] => {
+  const account = getUser(nick)?.account;
+  const nickKey = getPeerKey(nick);
+  return account === undefined || account.length === 0 ? [nickKey] : [getPeerKey(nick, account), nickKey];
+};
+
+/** The account's pin outranks the nick's: anyone can take a nick, but not someone else's account. */
+const findPin = (nick: string): E2eePin | undefined => {
+  const network = getNetwork();
+  return peerKeysFor(nick).map((peerKey) => getPin(network, peerKey)).find((pin) => pin !== undefined);
+};
 
 const clearOfferTimer = (key: string): void => {
   const timer = offerTimers.get(key);
@@ -169,7 +179,7 @@ const failSession = (nick: string, messageKey: string): void => {
  * Compares raw key bytes; the fingerprint is recomputed so old pins never show a stale display format.
  */
 const checkPin = async (nick: string, identityKeyB64: string): Promise<{ pinnedFingerprint: string } | null> => {
-  const pin = getPin(getNetwork(), peerKeyFor(nick));
+  const pin = findPin(nick);
   if (!pin || pin.identityKeyB64 === identityKeyB64) {
     return null;
   }
@@ -177,19 +187,19 @@ const checkPin = async (nick: string, identityKeyB64: string): Promise<{ pinnedF
   return { pinnedFingerprint: await fingerprintFromB64(pin.identityKeyB64) };
 };
 
-/** Returns whether the pin was already verified. */
+/** Pins the key under every key of the peer; returns whether it was already verified. */
 const savePin = (nick: string, identityKeyB64: string, fingerprint: string): boolean => {
   const network = getNetwork();
-  const peerKey = peerKeyFor(nick);
-  const existing = getPin(network, peerKey);
+  const existing = findPin(nick);
+  const pin = existing?.identityKeyB64 === identityKeyB64
+    ? existing
+    : { identityKeyB64, fingerprint, firstSeen: new Date().toISOString(), verified: false };
 
-  if (existing && existing.identityKeyB64 === identityKeyB64) {
-    return existing.verified;
+  for (const peerKey of peerKeysFor(nick)) {
+    putPin(network, peerKey, pin);
   }
 
-  putPin(network, peerKey, { identityKeyB64, fingerprint, firstSeen: new Date().toISOString(), verified: false });
-
-  return false;
+  return pin.verified;
 };
 
 /** Any failure ends as a visible error, never a fallback to plaintext. */
@@ -587,8 +597,7 @@ export const handlePeerOffline = (nick: string): void => {
 };
 
 /** Downgrade defence: an attacker dropping OFFERs or injecting RESETs can force plaintext, but not silently. */
-export const hasPinnedPeer = (nick: string): boolean =>
-  getPin(getNetwork(), peerKeyFor(nick)) !== undefined;
+export const hasPinnedPeer = (nick: string): boolean => findPin(nick) !== undefined;
 
 /** Only with no session at all (other states have their own banner); doesn't guess attack vs. peer quit. */
 export const shouldWarnPlaintext = (nick: string): boolean =>
@@ -599,7 +608,9 @@ export const acknowledgePlaintext = (nick: string): void => {
 };
 
 export const markVerified = (nick: string, verified: boolean): void => {
-  setPinVerified(getNetwork(), peerKeyFor(nick), verified);
+  for (const peerKey of peerKeysFor(nick)) {
+    setPinVerified(getNetwork(), peerKey, verified);
+  }
   patchSession(nick, { verified });
 };
 

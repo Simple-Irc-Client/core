@@ -1,6 +1,6 @@
 /**
- * Trust-on-first-use pins, like known_hosts. Per network, then by services account (durable) or nick (weaker,
- * reusable by someone else).
+ * Trust-on-first-use pins, like known_hosts. Per network, then under the peer's services account (durable) and their
+ * nick (weaker, reusable by someone else): the account's pin decides when there is one.
  */
 
 import { create } from 'zustand';
