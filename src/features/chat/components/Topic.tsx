@@ -40,7 +40,7 @@ const formatTopicTooltip = (channelName: string, t: TFunction, timeSettings: Tim
   });
 };
 
-// Inner component that resets when topic changes via key prop
+// Keyed by channel and topic: a new topic, or another channel with the same one, drops an unsaved edit
 const TopicInput = ({ topic, currentChannelName }: { topic: string; currentChannelName: string }) => {
   const { t } = useTranslation();
   const [editedTopic, setEditedTopic] = useState(topic);
@@ -130,7 +130,7 @@ const Topic = () => {
       {!isDebugChannel && (
         <>
           <span className="mx-2 text-border shrink-0" aria-hidden="true">|</span>
-          <TopicInput key={topic} topic={topic} currentChannelName={currentChannelName} />
+          <TopicInput key={`${currentChannelName} ${topic}`} topic={topic} currentChannelName={currentChannelName} />
         </>
       )}
       {!isAnyDrawerOpen && (
