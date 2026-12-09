@@ -9,9 +9,12 @@ let invalidUrlFailureTimer: ReturnType<typeof setTimeout> | undefined;
 
 let useEncryption = false;
 
-// Sequential, so async decryption can't reorder lines
-let messageQueue: string[] = [];
-let isProcessingQueue = false;
+// A socket's messages and its close are delivered one by one, so async decryption can't reorder them
+type Incoming = { kind: 'message'; data: string } | { kind: 'close' };
+let incoming: Incoming[] = [];
+let isDelivering = false;
+// Moves on whenever the socket is replaced or disconnected, so what is still being delivered for it is dropped
+let socketGeneration = 0;
 
 let eventCallback: ((eventName: string, data: unknown) => void) | null = null;
 
@@ -29,29 +32,50 @@ const triggerDirectEvent = (eventName: string, data: unknown): void => {
   }
 };
 
-const processMessageQueue = async (): Promise<void> => {
-  if (isProcessingQueue) { return; }
-  isProcessingQueue = true;
+const receive = (item: Incoming): void => {
+  incoming.push(item);
+  void deliverIncoming();
+};
 
-  while (messageQueue.length > 0) {
-    let data = messageQueue.shift() as string;
+const deliverIncoming = async (): Promise<void> => {
+  if (isDelivering) { return; }
+  isDelivering = true;
+  const generation = socketGeneration;
 
-    if (useEncryption && isEncryptionAvailable()) {
-      try {
-        data = await decryptString(data);
-      } catch (err) {
-        console.error('Failed to decrypt WebSocket message:', err);
-        continue;
-      }
+  while (incoming.length > 0) {
+    const item = incoming.shift() as Incoming;
+    if (item.kind === 'close') {
+      triggerDirectEvent('sic-irc-event', { type: 'close' });
+      continue;
     }
+
+    let data: string | undefined = item.data;
+    if (useEncryption && isEncryptionAvailable()) {
+      data = await decrypt(data);
+      // Superseded meanwhile: its successor has its own delivery
+      if (generation !== socketGeneration) { return; }
+    }
+    if (data === undefined) { continue; }
 
     const lines = data.split(/\r?\n/).filter((line) => line.length > 0);
     for (const line of lines) {
       handleIrcMessage(line);
+      // The kernel may have disconnected on this line (e.g. for the STS upgrade)
+      if (generation !== socketGeneration) { return; }
     }
   }
 
-  isProcessingQueue = false;
+  isDelivering = false;
+};
+
+/** undefined when the message can't be decrypted; it is skipped. */
+const decrypt = async (data: string): Promise<string | undefined> => {
+  try {
+    return await decryptString(data);
+  } catch (err) {
+    console.error('Failed to decrypt WebSocket message:', err);
+    return undefined;
+  }
 };
 
 /** Supersedes any previous socket, even one still connecting. */
@@ -95,8 +119,7 @@ export const initDirectWebSocket = (server: Server): void => {
   };
 
   directSocket.onmessage = (event) => {
-    messageQueue.push(event.data as string);
-    void processMessageQueue();
+    receive({ kind: 'message', data: event.data as string });
   };
 
   directSocket.onerror = (error) => {
@@ -113,8 +136,8 @@ export const initDirectWebSocket = (server: Server): void => {
     if (import.meta.env.DEV) {
       console.log('Direct WebSocket disconnected');
     }
-    triggerDirectEvent('sic-irc-event', { type: 'close' });
     directSocket = null;
+    receive({ kind: 'close' });
   };
 };
 
@@ -161,8 +184,6 @@ export const isDirectConnecting = (): boolean => {
 export const disconnectDirect = (): void => {
   closeDirectSocket();
   useEncryption = false;
-  messageQueue = [];
-  isProcessingQueue = false;
 };
 
 const closeDirectSocket = (): void => {
@@ -178,4 +199,7 @@ const closeDirectSocket = (): void => {
     directSocket = null;
   }
   isDirectConnectingFlag = false;
+  socketGeneration += 1;
+  incoming = [];
+  isDelivering = false;
 };
