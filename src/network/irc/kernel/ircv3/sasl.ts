@@ -4,7 +4,7 @@ import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context'
 import { showReply } from '@/network/irc/kernel/replies';
 import { finishCapNegotiation } from '@/network/irc/kernel/ircv3/cap';
 import { ircSendRawMessage } from '@/network/irc/network';
-import { canFallBackToPlain, collectSaslChunk, fallBackToPlain, getSaslExchange, getSaslMechanism, handleSaslChallenge, isSaslInProgress, saveSaslCredentialsForReconnect, setAuthenticatedAccount, setSaslState, type SaslAnswer } from '@/network/irc/sasl';
+import { canFallBackToPlain, collectSaslChunk, fallBackToPlain, getSaslExchange, getSaslMechanism, handleSaslChallenge, isSaslInProgress, setAuthenticatedAccount, setSaslState, type SaslAnswer } from '@/network/irc/sasl';
 import { MessageCategory } from '@shared/types';
 
 const RPL_LOGGEDIN = '900';
@@ -105,8 +105,6 @@ export const onRaw902 = (ctx: IrcContext): void => {
 
 // :server 903 <nick> :SASL authentication successful
 export const onRaw903 = (ctx: IrcContext): void => {
-  // Before setSaslState clears the plaintext
-  void saveSaslCredentialsForReconnect();
   setSaslState('success');
 
   showReply(ctx, {

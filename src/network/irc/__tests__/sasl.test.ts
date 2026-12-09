@@ -29,9 +29,8 @@ import {
   isSaslInProgress,
   isSaslComplete,
   getNickServFallbackCredentials,
-  saveSaslCredentialsForReconnect,
   restoreSaslCredentials,
-  clearSavedCredentials,
+  forgetSessionCredentials,
   isIdentifySent,
   markIdentifySent,
   beginSaslExchange,
@@ -44,8 +43,7 @@ import {
 describe('sasl', () => {
   beforeEach(() => {
     resetSaslState();
-    clearSaslCredentials();
-    clearSavedCredentials();
+    forgetSessionCredentials();
     mockIsEncryptionAvailable.mockReturnValue(true);
     mockInitSessionEncryption.mockClear();
     mockEncryptString.mockClear().mockImplementation((str: string) => Promise.resolve(`encrypted:${str}`));
@@ -336,226 +334,125 @@ describe('sasl', () => {
     });
   });
 
-  describe('saveSaslCredentialsForReconnect', () => {
-    it('should encrypt and save credentials', async () => {
+  describe('credentials kept for reconnects', () => {
+    it('should keep an encrypted copy as soon as they are given', async () => {
       setSaslCredentials('myaccount', 'mypassword');
+      clearSaslCredentials();
 
-      await saveSaslCredentialsForReconnect();
-
+      await expect(restoreSaslCredentials()).resolves.toBe(true);
       expect(mockEncryptString).toHaveBeenCalledWith('myaccount');
       expect(mockEncryptString).toHaveBeenCalledWith('mypassword');
     });
 
-    it('should not save when credentials are null', async () => {
-      await saveSaslCredentialsForReconnect();
-
-      expect(mockEncryptString).not.toHaveBeenCalled();
-    });
-
-    it('should initialize session encryption when not available', async () => {
+    it('should start session encryption when there is none yet', async () => {
       mockIsEncryptionAvailable.mockReturnValue(false);
       setSaslCredentials('account', 'password');
 
-      await saveSaslCredentialsForReconnect();
+      await restoreSaslCredentials();
 
       expect(mockInitSessionEncryption).toHaveBeenCalled();
     });
 
-    it('should not initialize session encryption when already available', async () => {
-      mockIsEncryptionAvailable.mockReturnValue(true);
+    it('should survive the plaintext being wiped when SASL succeeds', async () => {
       setSaslCredentials('account', 'password');
-
-      await saveSaslCredentialsForReconnect();
-
-      expect(mockInitSessionEncryption).not.toHaveBeenCalled();
-    });
-
-    it('should capture credentials synchronously before awaiting encryption init', async () => {
-      // This tests the race condition fix: saveSaslCredentialsForReconnect captures
-      // values into local variables before any await, so even if setSaslState('success')
-      // clears the module-level variables during the await, the save still works.
-      mockIsEncryptionAvailable.mockReturnValue(false);
-      mockInitSessionEncryption.mockImplementation(async () => {
-        // Simulate async delay during which credentials get cleared
-        await Promise.resolve();
-      });
-
-      setSaslCredentials('testuser', 'testpass');
-
-      // Start save (fire-and-forget, like onRaw903 does)
-      const savePromise = saveSaslCredentialsForReconnect();
-
-      // Immediately clear credentials (simulates setSaslState('success') running
-      // synchronously after the fire-and-forget save call)
       setSaslState('success');
 
-      // Verify credentials were cleared by setSaslState
-      expect(getSaslAccount()).toBeNull();
-      expect(getSaslPassword()).toBeNull();
-
-      // Wait for save to complete
-      await savePromise;
-
-      // Despite credentials being cleared, save should have captured values beforehand
-      expect(mockEncryptString).toHaveBeenCalledWith('testuser');
-      expect(mockEncryptString).toHaveBeenCalledWith('testpass');
-    });
-  });
-
-  describe('restoreSaslCredentials', () => {
-    it('should decrypt and restore saved credentials', async () => {
-      setSaslCredentials('account', 'password');
-      await saveSaslCredentialsForReconnect();
-
-      // Clear plaintext credentials (simulates what setSaslState('success') does)
-      clearSaslCredentials();
-      expect(getSaslAccount()).toBeNull();
-
-      const result = await restoreSaslCredentials();
-
-      expect(result).toBe(true);
+      await expect(restoreSaslCredentials()).resolves.toBe(true);
       expect(getSaslAccount()).toBe('account');
       expect(getSaslPassword()).toBe('password');
     });
 
-    it('should return false when no saved credentials exist', async () => {
-      const result = await restoreSaslCredentials();
-
-      expect(result).toBe(false);
-      expect(getSaslAccount()).toBeNull();
-    });
-
-    it('should return false when encryption is not available', async () => {
-      setSaslCredentials('account', 'password');
-      await saveSaslCredentialsForReconnect();
-      clearSaslCredentials();
-
-      mockIsEncryptionAvailable.mockReturnValue(false);
-
-      const result = await restoreSaslCredentials();
-
-      expect(result).toBe(false);
-    });
-
-    it('should await in-flight save before restoring (fire-and-forget STS race)', async () => {
-      // Simulate slow encryption to widen the race window
-      let resolveEncrypt!: (value: string) => void;
-      mockEncryptString
-        .mockImplementationOnce(() => new Promise<string>((r) => { resolveEncrypt = r; }))
-        .mockImplementationOnce((str: string) => Promise.resolve(`encrypted:${str}`));
-
-      setSaslCredentials('stsUser', 'stsPass');
-
-      // Fire-and-forget save (like the STS upgrade path in kernel.ts)
-      void saveSaslCredentialsForReconnect();
-
-      // Immediately clear credentials (ircDisconnect → clearSaslCredentials)
-      clearSaslCredentials();
-
-      // Call restore while the save is still in progress
-      const restorePromise = restoreSaslCredentials();
-
-      // Now let the first encrypt resolve — this unblocks the save
-      resolveEncrypt('encrypted:stsUser');
-
-      const result = await restorePromise;
-
-      expect(result).toBe(true);
-      expect(getSaslAccount()).toBe('stsUser');
-      expect(getSaslPassword()).toBe('stsPass');
-    });
-
-    it('should handle restore when no save is in flight', async () => {
-      // Complete save fully first
-      setSaslCredentials('account', 'password');
-      await saveSaslCredentialsForReconnect();
-      clearSaslCredentials();
-
-      // Restore with no pending save — should still work
-      const result = await restoreSaslCredentials();
-
-      expect(result).toBe(true);
-      expect(getSaslAccount()).toBe('account');
-    });
-
-    it('should return false when decryption fails', async () => {
-      setSaslCredentials('account', 'password');
-      await saveSaslCredentialsForReconnect();
-      clearSaslCredentials();
-
-      mockDecryptString.mockRejectedValue(new Error('Decryption failed'));
-
-      const result = await restoreSaslCredentials();
-
-      expect(result).toBe(false);
-      expect(getSaslAccount()).toBeNull();
-    });
-  });
-
-  describe('clearSavedCredentials', () => {
-    it('should prevent restore after clearing', async () => {
-      setSaslCredentials('account', 'password');
-      await saveSaslCredentialsForReconnect();
-      clearSaslCredentials();
-
-      clearSavedCredentials();
-
-      const result = await restoreSaslCredentials();
-      expect(result).toBe(false);
-    });
-  });
-
-  describe('full reconnection credential cycle', () => {
-    it('should save on SASL success, survive state reset, and restore on reconnect', async () => {
-      // 1. Initial SASL: set credentials and authenticate
-      setSaslCredentials('Merovingian', 'secret123');
-
-      // 2. SASL succeeds: save (fire-and-forget) then clear credentials
-      const savePromise = saveSaslCredentialsForReconnect();
-      setSaslState('success');
-      await savePromise;
-
-      // Plaintext credentials are gone
-      expect(getSaslAccount()).toBeNull();
-      expect(getSaslPassword()).toBeNull();
-
-      // 3. Disconnect: reset SASL state (like ircReconnect does)
-      resetSaslState();
-      expect(getSaslState()).toBe('none');
-
-      // 4. Reconnect: restore credentials
-      const restored = await restoreSaslCredentials();
-      expect(restored).toBe(true);
-      expect(getSaslAccount()).toBe('Merovingian');
-      expect(getSaslPassword()).toBe('secret123');
-
-      // 5. NickServ fallback should work with restored credentials
-      const fallback = getNickServFallbackCredentials();
-      expect(fallback).toEqual({ account: 'Merovingian', password: 'secret123' });
-    });
-
-    it('should support multiple reconnect cycles', async () => {
+    it('should last for every reconnect of the session, not just the first', async () => {
       setSaslCredentials('user', 'pass');
 
-      // First save
-      await saveSaslCredentialsForReconnect();
-      setSaslState('success');
-
-      // First reconnect
-      resetSaslState();
-      const restored1 = await restoreSaslCredentials();
-      expect(restored1).toBe(true);
-
-      // Second SASL success with restored credentials
-      await saveSaslCredentialsForReconnect();
-      setSaslState('success');
-
-      // Second reconnect
-      resetSaslState();
-      const restored2 = await restoreSaslCredentials();
-      expect(restored2).toBe(true);
+      for (let reconnect = 0; reconnect < 3; reconnect++) {
+        setSaslState('success');
+        resetSaslState();
+        await expect(restoreSaslCredentials()).resolves.toBe(true);
+      }
       expect(getSaslAccount()).toBe('user');
       expect(getSaslPassword()).toBe('pass');
+    });
+
+    it('should wait for the copy still being encrypted', async () => {
+      let resolveEncrypt!: (value: string) => void;
+      mockEncryptString.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveEncrypt = resolve; }));
+      setSaslCredentials('stsUser', 'stsPass');
+      clearSaslCredentials();
+
+      const restoring = restoreSaslCredentials();
+      resolveEncrypt('encrypted:stsUser');
+
+      await expect(restoring).resolves.toBe(true);
+      expect(getSaslAccount()).toBe('stsUser');
+    });
+
+    it('should keep the newest credentials when they change while the older ones are encrypted', async () => {
+      let resolveEncrypt!: (value: string) => void;
+      mockEncryptString.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveEncrypt = resolve; }));
+      setSaslCredentials('old', 'oldpass');
+      setSaslCredentials('new', 'newpass');
+      resolveEncrypt('encrypted:old');
+
+      await restoreSaslCredentials();
+
+      expect(getSaslAccount()).toBe('new');
+      expect(getSaslPassword()).toBe('newpass');
+    });
+
+    it('should report nothing to restore when none were given', async () => {
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
+      expect(getSaslAccount()).toBeNull();
+    });
+
+    it('should report nothing to restore without encryption', async () => {
+      setSaslCredentials('account', 'password');
+      await restoreSaslCredentials();
+      clearSaslCredentials();
+      mockIsEncryptionAvailable.mockReturnValue(false);
+
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
+    });
+
+    it('should report nothing to restore when decryption fails', async () => {
+      setSaslCredentials('account', 'password');
+      await restoreSaslCredentials();
+      clearSaslCredentials();
+      mockDecryptString.mockRejectedValue(new Error('Decryption failed'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
+      expect(getSaslAccount()).toBeNull();
+    });
+
+    it('should report nothing to restore when encrypting the copy failed', async () => {
+      mockEncryptString.mockRejectedValueOnce(new Error('no crypto'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      setSaslCredentials('account', 'password');
+      clearSaslCredentials();
+
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
+    });
+
+    it('should forget both copies when the session ends', async () => {
+      setSaslCredentials('account', 'password');
+
+      forgetSessionCredentials();
+
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
+      expect(getSaslAccount()).toBeNull();
+      expect(getSaslPassword()).toBeNull();
+    });
+
+    it('should not let a copy still being encrypted come back after the session ended', async () => {
+      let resolveEncrypt!: (value: string) => void;
+      mockEncryptString.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveEncrypt = resolve; }));
+      setSaslCredentials('account', 'password');
+
+      forgetSessionCredentials();
+      resolveEncrypt('encrypted:account');
+
+      await expect(restoreSaslCredentials()).resolves.toBe(false);
     });
   });
 

@@ -25,10 +25,8 @@ vi.mock('../capabilities', () => ({
 vi.mock('../sasl', () => ({
   setSaslCredentials: vi.fn(),
   resetSaslState: vi.fn(),
-  clearSaslCredentials: vi.fn(),
-  saveSaslCredentialsForReconnect: vi.fn().mockResolvedValue(undefined),
+  forgetSessionCredentials: vi.fn(),
   restoreSaslCredentials: vi.fn().mockResolvedValue(true),
-  clearSavedCredentials: vi.fn(),
 }));
 
 const mockInitDirectWebSocket = vi.fn();

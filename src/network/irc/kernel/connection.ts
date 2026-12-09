@@ -7,7 +7,7 @@ import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
 import { resetChannelListRequest } from '@/network/irc/kernel/core/list';
 import { toUsername } from '@/network/irc/helpers';
 import { forgetGatewaySession, hasGatewaySession, rememberGatewaySession, takeExpectedGatewayHello } from '@/network/irc/gatewaySession';
-import { clearSavedCredentials, getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopKeepalive } from '@/network/irc/network';
+import { getIsReconnecting, handleReconnectFailure, ircJoinChannels, ircSendRawMessage, resetConnectionState, resetInactivityReconnectRetries, scheduleSTSUpgrade, startKeepalive, stopKeepalive } from '@/network/irc/network';
 import { clearLabels } from '@/network/irc/labels';
 import { announcePresence } from '@/network/irc/preAway';
 import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRegain';
@@ -77,7 +77,6 @@ export const handleConnected = (): void => {
   startKeepalive();
 
   resetInactivityReconnectRetries();
-  clearSavedCredentials();
 
   clearPendingSTSUpgrade();
   resetSTSRetries();
@@ -151,7 +150,6 @@ export const handleResumed = (complete: boolean): void => {
 
   startKeepalive();
   resetInactivityReconnectRetries();
-  clearSavedCredentials();
 
   // Joins, parts or a peer's quit may be among the dropped lines
   if (!complete) {

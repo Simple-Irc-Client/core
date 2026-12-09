@@ -20,7 +20,6 @@ describe('kernel: SASL', () => {
     const send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
     const setState = vi.spyOn(saslFile, 'setSaslState').mockImplementation(() => {});
     const setAccount = vi.spyOn(saslFile, 'setAuthenticatedAccount').mockImplementation(() => {});
-    const save = vi.spyOn(saslFile, 'saveSaslCredentialsForReconnect').mockResolvedValue();
     vi.spyOn(saslFile, 'isSaslInProgress').mockImplementation(() => inProgress);
     vi.spyOn(saslFile, 'handleSaslChallenge').mockImplementation(() => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)));
 
@@ -35,7 +34,6 @@ describe('kernel: SASL', () => {
       get sent() { return send.mock.calls.map(([sentLine]) => sentLine); },
       setState,
       setAccount,
-      save,
     };
   };
 
@@ -103,11 +101,9 @@ describe('kernel: SASL', () => {
     expect(shown).toEqual([{ target: STATUS_CHANNEL, category: MessageCategory.info }]);
   });
 
-  it('should keep the credentials for reconnecting once logged in, and finish registering', () => {
-    const { save, setState, finish, shown } = handle(':server 903 me :SASL authentication successful');
+  it('should mark the login done and finish registering', () => {
+    const { setState, finish, shown } = handle(':server 903 me :SASL authentication successful');
 
-    expect(save).toHaveBeenCalledOnce();
-    expect(save.mock.invocationCallOrder[0]).toBeLessThan(setState.mock.invocationCallOrder[0] ?? 0);
     expect(setState).toHaveBeenCalledWith('success');
     expect(finish).toHaveBeenCalledOnce();
     expect(shown).toEqual([{ target: STATUS_CHANNEL, category: MessageCategory.info }]);
@@ -119,11 +115,10 @@ describe('kernel: SASL', () => {
     ['905 too long', ':server 905 me :SASL message too long', MessageCategory.error],
     ['906 aborted', ':server 906 me :SASL authentication aborted', MessageCategory.info],
   ])('should give up the login on %s, say so in Status, and finish registering', (_case, line, category) => {
-    const { setState, finish, shown, save } = handle(line);
+    const { setState, finish, shown } = handle(line);
 
     expect(setState).toHaveBeenCalledWith('failed');
     expect(finish).toHaveBeenCalledOnce();
-    expect(save).not.toHaveBeenCalled();
     expect(shown).toEqual([{ target: STATUS_CHANNEL, category }]);
   });
 

@@ -3,7 +3,7 @@ import { type Server } from './servers';
 import { parseServer } from './helpers';
 import { formatHostPort } from './hostPort';
 import { resetCapabilityState, isCapabilityEnabled } from './capabilities';
-import { setSaslCredentials, resetSaslState, clearSaslCredentials, saveSaslCredentialsForReconnect, restoreSaslCredentials, clearSavedCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
+import { setSaslCredentials, resetSaslState, forgetSessionCredentials, restoreSaslCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
 import { clearServiceRequests, noteServiceRequest } from './serviceRequests';
 import { serviceMessage } from './services';
 import { setCurrentConnectionInfo, resetSTSSessionState } from './sts';
@@ -89,7 +89,7 @@ const scheduleReconnectAttempt = (): void => {
   if (inactivityReconnectRetries >= MAX_INACTIVITY_RECONNECT_RETRIES) {
     // Retries exhausted
     isReconnecting = false;
-    clearSavedCredentials();
+    forgetSessionCredentials();
     setAddMessageToAllChannels({
       id: uuidv4(),
       message: i18next.t('kernel.inactivityTimeoutMaxRetries'),
@@ -137,9 +137,7 @@ export const handleReconnectFailure = (): void => {
   scheduleReconnectAttempt();
 };
 
-const handleInactivityTimeout = async (): Promise<void> => {
-  await saveSaslCredentialsForReconnect();
-
+const handleInactivityTimeout = (): void => {
   stopKeepalive();
 
   // Silently: no stale 'close' reaches the kernel mid-reconnect
@@ -160,9 +158,7 @@ const resetInactivityTimeout = (): void => {
   if (inactivityTimeoutId !== null) {
     clearTimeout(inactivityTimeoutId);
   }
-  inactivityTimeoutId = setTimeout(() => {
-    void handleInactivityTimeout();
-  }, INACTIVITY_TIMEOUT_MS);
+  inactivityTimeoutId = setTimeout(handleInactivityTimeout, INACTIVITY_TIMEOUT_MS);
 };
 
 const clearInactivityTimeout = (): void => {
@@ -219,7 +215,14 @@ export const isWebSocketConnecting = (): boolean => {
   return isDirectConnecting();
 };
 
+/** The user leaves the network: the connection ends and its credentials are forgotten. */
 export const ircDisconnect = (): void => {
+  endIrcConnection();
+  forgetSessionCredentials();
+};
+
+/** Ends the IRC connection but keeps the session's credentials, for the TLS connection that replaces it (STS). */
+export const endIrcConnection = (): void => {
   clearInactivityTimeout();
   stopKeepalive();
   cancelReconnect();
@@ -227,7 +230,6 @@ export const ircDisconnect = (): void => {
 
   resetCapabilityState();
   resetSaslState();
-  clearSaslCredentials();
   clearServiceRequests();
   resetSTSSessionState();
 
@@ -696,4 +698,4 @@ export const ircAutoAuthenticate = async (): Promise<boolean> => {
   }
 };
 
-export { resetInactivityTimeout, clearInactivityTimeout, startKeepalive, stopKeepalive, clearSavedCredentials };
+export { resetInactivityTimeout, clearInactivityTimeout, startKeepalive, stopKeepalive };

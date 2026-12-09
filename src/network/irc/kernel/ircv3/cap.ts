@@ -4,9 +4,9 @@ import { addAvailableCapabilities, endCapNegotiation, getCapabilitiesToRequest, 
 import { handleSocketClose } from '@/network/irc/kernel/connection';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { sendBouncerBind } from '@/network/irc/bouncer';
-import { ircDisconnect, ircRequestMetadata, ircSendRawMessage } from '@/network/irc/network';
+import { endIrcConnection, ircRequestMetadata, ircSendRawMessage } from '@/network/irc/network';
 import { sendPreAway } from '@/network/irc/preAway';
-import { beginSaslExchange, getSaslAccount, getSaslPassword, saveSaslCredentialsForReconnect } from '@/network/irc/sasl';
+import { beginSaslExchange, getSaslAccount, getSaslPassword } from '@/network/irc/sasl';
 import { setSTSPolicy } from '@/network/irc/store/stsStore';
 import { createSTSPolicy, getCurrentConnectionHost, isCurrentConnectionSecure, parseSTSValue, setPendingSTSUpgrade } from '@/network/irc/sts';
 import { setAddMessageToAllChannels } from '@features/channels/store/channels';
@@ -65,10 +65,9 @@ export const onCap = (ctx: IrcContext): void => {
             color: MessageColor.info,
           });
 
-          void saveSaslCredentialsForReconnect();
-
-          // disconnectDirect removes the close handler, so trigger the STS reconnect directly
-          ircDisconnect();
+          // The session's credentials are kept for the TLS connection; disconnectDirect removes the close handler,
+          // so the STS reconnect is triggered directly
+          endIrcConnection();
           handleSocketClose();
           return;
         }
