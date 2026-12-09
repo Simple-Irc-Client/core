@@ -9,29 +9,57 @@ import { foldName, type CaseMapping } from '@shared/lib/caseMapping';
 
 const MAX_USERS = 50_000;
 
-// Nick -> user index, rebuilt when `users` or CASEMAPPING changes; a linear scan made NAMES quadratic
+// Folded nick -> position in `users`, rebuilt when `users` or CASEMAPPING changes, and carried over by updates that move
+// no one: a linear scan per lookup or update made NAMES and WHO on a big channel quadratic
 let indexedUsers: User[] | null = null;
 let indexedMapping: CaseMapping | null = null;
-let nickIndex = new Map<string, User>();
+let positionByNick = new Map<string, number>();
 
-const getNickIndex = (): Map<string, User> => {
-  const users = useUsersStore.getState().users;
+const getPositions = (users: User[]): Map<string, number> => {
   const mapping = getCaseMapping();
 
   if (users !== indexedUsers || mapping !== indexedMapping) {
-    nickIndex = new Map<string, User>();
-    for (const user of users) {
+    positionByNick = new Map<string, number>();
+    users.forEach((user, position) => {
       const key = foldName(user.nick, mapping);
-      if (!nickIndex.has(key)) {
-        nickIndex.set(key, user);
+      if (!positionByNick.has(key)) {
+        positionByNick.set(key, position);
       }
-    }
+    });
     indexedUsers = users;
     indexedMapping = mapping;
   }
 
-  return nickIndex;
+  return positionByNick;
 };
+
+const findPosition = (users: User[], nick: string): number | undefined => getPositions(users).get(foldName(nick, getCaseMapping()));
+
+/** `users` with one user replaced, or `users` itself when `update` changes nothing; the index carries over. */
+const replaceUser = (users: User[], nick: string, update: (user: User) => User): User[] => {
+  const position = findPosition(users, nick);
+  const user = position === undefined ? undefined : users[position];
+  if (position === undefined || user === undefined) {
+    return users;
+  }
+
+  const updated = update(user);
+  if (updated === user) {
+    return users;
+  }
+
+  const replaced = users.slice();
+  replaced[position] = updated;
+  indexedUsers = replaced;
+  return replaced;
+};
+
+/** `users` without the user at `position`; the index is rebuilt on the next lookup. */
+const withoutUserAt = (users: User[], position: number): User[] => users.filter((_user, index) => index !== position);
+
+/** An update that sets these fields, or none when they already hold these values. */
+const assign = (changes: Partial<User>) => (user: User): User =>
+  (Object.keys(changes) as (keyof User)[]).every((field) => user[field] === changes[field]) ? user : { ...user, ...changes };
 
 // `localeCompare` reparses its options on every call
 const nickCollator = new Intl.Collator();
@@ -78,6 +106,8 @@ interface UsersStore {
   setAddUser: (newUser: User) => void;
   setNamesUsers: (channelName: string, entries: NamesUser[]) => void;
   setRemoveUser: (nick: string, channelName: string) => void;
+  /** We left the channel: its whole roster goes, in one update */
+  setLeaveChannel: (channelName: string) => void;
   setQuitUser: (nick: string) => void;
   setRenameUser: (from: string, to: string) => void;
   setJoinUser: (nick: string, channelName: string, flags?: string[], maxPermission?: number) => void;
@@ -105,250 +135,170 @@ interface UsersStore {
 }
 
 export const useUsersStore = create<UsersStore>()(
-  devtools((set) => ({
-    users: [],
-
-    setAddUser: (newUser: User): void => {
-      set((state) => ({
-        users: [...state.users, newUser],
-      }));
-    },
-    setNamesUsers: (channelName: string, entries: NamesUser[]): void => {
+  devtools((set) => {
+    const updateUser = (nick: string, update: (user: User) => User): void => {
       set((state) => {
-        const mapping = getCaseMapping();
-        const indexByNick = new Map<string, number>();
-        state.users.forEach((user, index) => {
-          const key = foldName(user.nick, mapping);
-          if (!indexByNick.has(key)) {
-            indexByNick.set(key, index);
-          }
-        });
+        const users = replaceUser(state.users, nick, update);
+        return users === state.users ? state : { users };
+      });
+    };
 
-        const users = [...state.users];
-        let changed = false;
+    return {
+      users: [],
 
-        for (const entry of entries) {
-          const key = foldName(entry.nick, mapping);
-          const index = indexByNick.get(key);
+      setAddUser: (newUser: User): void => {
+        set((state) => ({
+          users: [...state.users, newUser],
+        }));
+      },
+      setNamesUsers: (channelName: string, entries: NamesUser[]): void => {
+        set((state) => {
+          const mapping = getCaseMapping();
+          const indexByNick = new Map(getPositions(state.users));
 
-          if (index === undefined) {
-            if (users.length >= MAX_USERS) {
+          const users = [...state.users];
+          let changed = false;
+
+          for (const entry of entries) {
+            const key = foldName(entry.nick, mapping);
+            const index = indexByNick.get(key);
+
+            if (index === undefined) {
+              if (users.length >= MAX_USERS) {
+                continue;
+              }
+              const buffered = pendingMetadata.get(key);
+              if (buffered !== undefined) {
+                pendingMetadata.delete(key);
+              }
+              indexByNick.set(key, users.length);
+              users.push({
+                nick: entry.nick,
+                ident: entry.ident,
+                hostname: entry.hostname,
+                flags: [],
+                channels: [{ name: channelName, flags: entry.flags, maxPermission: entry.maxPermission }],
+                ...buffered,
+              });
+              changed = true;
               continue;
             }
-            const buffered = pendingMetadata.get(key);
-            if (buffered !== undefined) {
-              pendingMetadata.delete(key);
+
+            const user = users[index];
+            if (user === undefined) {
+              continue;
             }
-            indexByNick.set(key, users.length);
-            users.push({
-              nick: entry.nick,
-              ident: entry.ident,
-              hostname: entry.hostname,
-              flags: [],
-              channels: [{ name: channelName, flags: entry.flags, maxPermission: entry.maxPermission }],
-              ...buffered,
-            });
-            changed = true;
-            continue;
-          }
 
-          const user = users[index];
-          if (user === undefined) {
-            continue;
-          }
-
-          const existingChannel = user.channels.find((channel) => isSameName(channel.name, channelName));
-          if (existingChannel === undefined) {
-            users[index] = { ...user, channels: [...user.channels, { name: channelName, flags: entry.flags, maxPermission: entry.maxPermission }] };
-            changed = true;
-          } else if (entry.flags.length > 0) {
-            users[index] = {
-              ...user,
-              channels: user.channels.map((channel) =>
-                isSameName(channel.name, channelName) ? { ...channel, flags: entry.flags, maxPermission: entry.maxPermission } : channel,
-              ),
-            };
-            changed = true;
-          }
-        }
-
-        return changed ? { users } : state;
-      });
-    },
-    setRemoveUser: (nick: string, channelName: string): void => {
-      set((state) => ({
-        users: state.users
-          .map((user: User) => {
-            if (!isSameName(user.nick, nick)) {
-              return user;
-            }
-            return { ...user, channels: user.channels.filter((channel) => !isSameName(channel.name, channelName)) };
-          })
-          .filter((user) => user.channels.length !== 0),
-      }));
-    },
-    setQuitUser: (nick: string): void => {
-      set((state) => ({
-        users: state.users.filter((user: User) => !isSameName(user.nick, nick)),
-      }));
-    },
-    setRenameUser: (from: string, to: string): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, from)) {
-            return user;
-          }
-          return { ...user, nick: to };
-        }),
-      }));
-    },
-    setJoinUser: (nick: string, channel: string, flags?: string[], maxPermission?: number): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick)) {
-            return user;
-          }
-          const existingChannel = user.channels.find((c) => isSameName(c.name, channel));
-          if (existingChannel) {
-            if (flags && flags.length > 0) {
-              return {
+            const existingChannel = user.channels.find((channel) => isSameName(channel.name, channelName));
+            if (existingChannel === undefined) {
+              users[index] = { ...user, channels: [...user.channels, { name: channelName, flags: entry.flags, maxPermission: entry.maxPermission }] };
+              changed = true;
+            } else if (entry.flags.length > 0) {
+              users[index] = {
                 ...user,
-                channels: user.channels.map((c) =>
-                  isSameName(c.name, channel) ? { ...c, flags, maxPermission: maxPermission ?? c.maxPermission } : c,
+                channels: user.channels.map((channel) =>
+                  isSameName(channel.name, channelName) ? { ...channel, flags: entry.flags, maxPermission: entry.maxPermission } : channel,
                 ),
               };
+              changed = true;
             }
-            return user;
           }
-          return { ...user, channels: [...user.channels, { name: channel, flags: flags ?? [], maxPermission: maxPermission ?? -1 }] };
-        }),
-      }));
-    },
-    setUserAvatar: (nick: string, avatar: string | undefined): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.avatar === avatar) {
-            return user;
+
+          if (!changed) {
+            return state;
           }
-          return { ...user, avatar };
-        }),
-      }));
-    },
-    setUserColor: (nick: string, color: string | undefined): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.color === color) {
-            return user;
+          // Only appended to: the positions worked out above are the new index
+          indexedUsers = users;
+          positionByNick = indexByNick;
+          return { users };
+        });
+      },
+      setRemoveUser: (nick: string, channelName: string): void => {
+        set((state) => {
+          const position = findPosition(state.users, nick);
+          const user = position === undefined ? undefined : state.users[position];
+          if (position === undefined || user === undefined) {
+            return state;
           }
-          return { ...user, color };
-        }),
-      }));
-    },
-    setUserAccount: (nick: string, account: string | null): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.account === (account ?? undefined)) {
-            return user;
+
+          const channels = user.channels.filter((channel) => !isSameName(channel.name, channelName));
+          if (channels.length === 0) {
+            return { users: withoutUserAt(state.users, position) };
           }
-          return { ...user, account: account ?? undefined };
-        }),
-      }));
-    },
-    setUserAway: (nick: string, away: boolean, reason?: string): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || (user.away === away && user.awayReason === reason)) {
-            return user;
+          return { users: replaceUser(state.users, nick, (current) => ({ ...current, channels })) };
+        });
+      },
+      setLeaveChannel: (channelName: string): void => {
+        set((state) => ({
+          users: state.users.flatMap((user) => {
+            const channels = user.channels.filter((channel) => !isSameName(channel.name, channelName));
+            if (channels.length === user.channels.length) {
+              return [user];
+            }
+            return channels.length === 0 ? [] : [{ ...user, channels }];
+          }),
+        }));
+      },
+      setQuitUser: (nick: string): void => {
+        set((state) => {
+          const position = findPosition(state.users, nick);
+          return position === undefined ? state : { users: withoutUserAt(state.users, position) };
+        });
+      },
+      setRenameUser: (from: string, to: string): void => {
+        set((state) => {
+          const users = replaceUser(state.users, from, (user) => ({ ...user, nick: to }));
+          // The renamed user is indexed under another key now
+          indexedUsers = null;
+          return { users };
+        });
+      },
+      setJoinUser: (nick: string, channel: string, flags?: string[], maxPermission?: number): void => {
+        updateUser(nick, (user) => {
+          const existingChannel = user.channels.find((c) => isSameName(c.name, channel));
+          if (existingChannel === undefined) {
+            return { ...user, channels: [...user.channels, { name: channel, flags: flags ?? [], maxPermission: maxPermission ?? -1 }] };
           }
-          return { ...user, away, awayReason: reason };
-        }),
-      }));
-    },
-    setUserHost: (nick: string, ident: string, hostname: string): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || (user.ident === ident && user.hostname === hostname)) {
-            return user;
-          }
-          return { ...user, ident, hostname };
-        }),
-      }));
-    },
-    setUserRealname: (nick: string, realname: string): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.realname === realname) {
-            return user;
-          }
-          return { ...user, realname };
-        }),
-      }));
-    },
-    setUserDisplayName: (nick: string, displayName: string | undefined): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.displayName === displayName) {
-            return user;
-          }
-          return { ...user, displayName };
-        }),
-      }));
-    },
-    setUserStatus: (nick: string, status: string | undefined): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.status === status) {
-            return user;
-          }
-          return { ...user, status };
-        }),
-      }));
-    },
-    setUserHomepage: (nick: string, homepage: string | undefined): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.homepage === homepage) {
-            return user;
-          }
-          return { ...user, homepage };
-        }),
-      }));
-    },
-    setUserBot: (nick: string, bot: boolean): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick) || user.bot === bot) {
-            return user;
-          }
-          return { ...user, bot };
-        }),
-      }));
-    },
-    setUpdateUserFlag: (nick: string, channelName: string, plusMinus: string, newFlag: string, serverModes: UserMode[]): void => {
-      set((state) => ({
-        users: state.users.map((user: User) => {
-          if (!isSameName(user.nick, nick)) {
+          if (flags === undefined || flags.length === 0) {
             return user;
           }
           return {
             ...user,
-            channels: user.channels.map((channel) => {
-              if (!isSameName(channel.name, channelName)) {
-                return channel;
-              }
-              const flags = plusMinus === '+' ? [...channel.flags, newFlag] : channel.flags.filter((flag) => flag !== newFlag);
-              return { ...channel, flags, maxPermission: calculateMaxPermission(flags, serverModes) };
-            }),
+            channels: user.channels.map((c) =>
+              isSameName(c.name, channel) ? { ...c, flags, maxPermission: maxPermission ?? c.maxPermission } : c,
+            ),
           };
-        }),
-      }));
-    },
-    setClearAll: (): void => {
-      set(() => ({
-        users: [],
-      }));
-    },
-  })),
+        });
+      },
+      setUserAvatar: (nick: string, avatar: string | undefined): void => updateUser(nick, assign({ avatar })),
+      setUserColor: (nick: string, color: string | undefined): void => updateUser(nick, assign({ color })),
+      setUserAccount: (nick: string, account: string | null): void => updateUser(nick, assign({ account: account ?? undefined })),
+      setUserAway: (nick: string, away: boolean, reason?: string): void => updateUser(nick, assign({ away, awayReason: reason })),
+      setUserHost: (nick: string, ident: string, hostname: string): void => updateUser(nick, assign({ ident, hostname })),
+      setUserRealname: (nick: string, realname: string): void => updateUser(nick, assign({ realname })),
+      setUserDisplayName: (nick: string, displayName: string | undefined): void => updateUser(nick, assign({ displayName })),
+      setUserStatus: (nick: string, status: string | undefined): void => updateUser(nick, assign({ status })),
+      setUserHomepage: (nick: string, homepage: string | undefined): void => updateUser(nick, assign({ homepage })),
+      setUserBot: (nick: string, bot: boolean): void => updateUser(nick, assign({ bot })),
+      setUpdateUserFlag: (nick: string, channelName: string, plusMinus: string, newFlag: string, serverModes: UserMode[]): void => {
+        updateUser(nick, (user) => ({
+          ...user,
+          channels: user.channels.map((channel) => {
+            if (!isSameName(channel.name, channelName)) {
+              return channel;
+            }
+            const flags = plusMinus === '+' ? [...channel.flags, newFlag] : channel.flags.filter((flag) => flag !== newFlag);
+            return { ...channel, flags, maxPermission: calculateMaxPermission(flags, serverModes) };
+          }),
+        }));
+      },
+      setClearAll: (): void => {
+        set(() => ({
+          users: [],
+        }));
+      },
+    };
+  }),
 );
 
 export const setAddUser = (newUser: User): void => {
@@ -429,10 +379,9 @@ export const flushNamesUsers = (channelName: string): void => {
 
 export const setRemoveUser = (nick: string, channelName: string): void => {
   if (isSameName(nick, getCurrentNick())) {
-    // We left: drop everyone from that channel's roster
     const usersFromChannel = useUsersStore.getState().users.filter((user) => user.channels.some((channel) => isSameName(channel.name, channelName)));
+    useUsersStore.getState().setLeaveChannel(channelName);
     for (const userFromChannel of usersFromChannel) {
-      useUsersStore.getState().setRemoveUser(userFromChannel.nick, channelName);
       clearTyping(channelName, userFromChannel.nick);
     }
   } else {
@@ -481,7 +430,9 @@ export const setRenameUser = (from: string, to: string): void => {
 };
 
 export const getUser = (nick: string): User | undefined => {
-  return getNickIndex().get(foldName(nick, getCaseMapping()));
+  const users = useUsersStore.getState().users;
+  const position = findPosition(users, nick);
+  return position === undefined ? undefined : users[position];
 };
 
 export const getUserChannels = (nick: string): string[] => {
