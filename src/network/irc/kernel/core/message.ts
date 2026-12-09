@@ -11,7 +11,7 @@ import { getCurrentChannelName, getCurrentNick, getCurrentUserFlags, getUserMode
 import { getUser, setUserBot } from '@features/users/store/users';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
-import { announceHighlight, isHighlight, mentionsMe, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
+import { announceHighlight, isHighlight, isOutsideEncryption, mentionsMe, openConversationWindow, resolveConversation, trackReadPosition } from './conversation';
 import { handleCtcp } from './ctcp';
 
 // @batch=UEaMMV4PXL3ymLItBEAhBO;msgid=498xEffzvc3SBMJsRPQ5Iq;time=2023-02-12T02:06:12.210Z :SIC-test2!~mero@D6D788C7.623ED634.C8132F93.IP PRIVMSG #sic :test 1
@@ -79,6 +79,7 @@ export const onPrivMsg = (ctx: IrcContext): void => {
     color: MessageColor.default,
     echoed: isEcho,
     highlight,
+    ...(isOutsideEncryption(ctx, conversation) && { isOutsideEncryption: true }),
   });
   trackReadPosition(ctx, window);
 

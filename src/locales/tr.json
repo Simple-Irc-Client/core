@@ -591,6 +591,7 @@
     "e2ee.indicator.encrypted": "Uçtan uca şifreli",
     "e2ee.indicator.decrypting": "Şifre çözülüyor…",
     "e2ee.indicator.failed": "Şifresi çözülemedi",
+    "e2ee.indicator.outsideEncryption": "Konuşma şifreli olduğu halde şifrelenmeden gönderildi",
     "e2ee.error.handshakeFailed": "Şifreleme kurulamadı.",
     "e2ee.error.noHandshakeInProgress": "Devam eden bir şifreleme el sıkışması yok.",
     "e2ee.error.versionMismatch": "{{nick}} uyumsuz bir şifreleme sürümü kullanıyor.",

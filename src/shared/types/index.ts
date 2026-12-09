@@ -58,6 +58,8 @@ export interface Message {
   highlight?: boolean;
   /** `decrypting` holds the message's position while WebCrypto works; any value keeps it out of IndexedDB */
   e2ee?: 'decrypting' | 'ok' | 'failed';
+  /** Sent in the clear by the peer of an encrypted conversation: whoever relays the conversation may have written it */
+  isOutsideEncryption?: boolean;
   /** Conversation-level notice (e.g. E2EE handshake outcome) with no speaker */
   system?: boolean;
   reactions?: Reaction[];

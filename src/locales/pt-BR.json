@@ -594,6 +594,7 @@
     "e2ee.indicator.encrypted": "Criptografia de ponta a ponta",
     "e2ee.indicator.decrypting": "Descriptografando…",
     "e2ee.indicator.failed": "Não foi possível descriptografar",
+    "e2ee.indicator.outsideEncryption": "Enviado sem criptografia, embora a conversa esteja criptografada",
     "e2ee.error.handshakeFailed": "Não foi possível configurar a criptografia.",
     "e2ee.error.noHandshakeInProgress": "Nenhuma troca de chaves está em andamento.",
     "e2ee.error.versionMismatch": "{{nick}} usa uma versão incompatível da criptografia.",

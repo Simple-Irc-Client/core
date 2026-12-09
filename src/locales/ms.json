@@ -588,6 +588,7 @@
     "e2ee.indicator.encrypted": "Disulitkan hujung ke hujung",
     "e2ee.indicator.decrypting": "Menyahsulit…",
     "e2ee.indicator.failed": "Tidak dapat dinyahsulit",
+    "e2ee.indicator.outsideEncryption": "Dihantar tanpa penyulitan, walaupun perbualan disulitkan",
     "e2ee.error.handshakeFailed": "Tidak dapat menyediakan penyulitan.",
     "e2ee.error.noHandshakeInProgress": "Tiada jabat tangan penyulitan sedang berlangsung.",
     "e2ee.error.versionMismatch": "{{nick}} menggunakan versi penyulitan yang tidak serasi.",

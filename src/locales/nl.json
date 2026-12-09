@@ -591,6 +591,7 @@
     "e2ee.indicator.encrypted": "End-to-end versleuteld",
     "e2ee.indicator.decrypting": "Ontsleutelen…",
     "e2ee.indicator.failed": "Kon niet worden ontsleuteld",
+    "e2ee.indicator.outsideEncryption": "Onversleuteld verzonden, hoewel het gesprek versleuteld is",
     "e2ee.error.handshakeFailed": "Kon versleuteling niet instellen.",
     "e2ee.error.noHandshakeInProgress": "Er is geen versleutelingshandshake bezig.",
     "e2ee.error.versionMismatch": "{{nick}} gebruikt een niet-compatibele versie van de versleuteling.",
