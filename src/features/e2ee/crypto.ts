@@ -1,5 +1,5 @@
 /**
- * SIC-E2EE v1 — cryptographic primitives, WebCrypto only.
+ * SIC-E2EE v2 — cryptographic primitives, WebCrypto only.
  * P-256, not X25519: X25519 isn't dependable in the webviews Tauri embeds (WebKitGTK, WebView2).
  * X3DH-like without prekeys: identity + ephemeral keys, three DHs (see deriveSessionKeys).
  */
@@ -9,7 +9,7 @@ import { base64ToBytes, bytesToBase64, openBytes, sealBytes } from '@/network/en
 import { NATO_HEX_WORDS } from './natoWordList';
 
 /** Protocol label — mixed into every derivation and used as AES-GCM additional data. */
-const PROTOCOL_LABEL = 'sic-e2ee-v1';
+const PROTOCOL_LABEL = 'sic-e2ee-v2';
 
 const FINGERPRINT_BYTES = 8;
 

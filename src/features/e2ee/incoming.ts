@@ -1,5 +1,5 @@
 /**
- * SIC-E2EE v1 receive path, called from Kernel.handleCtcp. A placeholder is appended synchronously in
+ * SIC-E2EE receive path, called from Kernel.handleCtcp. A placeholder is appended synchronously in
  * arrival order and patched once WebCrypto resolves, so concurrent decryptions can't reorder messages.
  */
 

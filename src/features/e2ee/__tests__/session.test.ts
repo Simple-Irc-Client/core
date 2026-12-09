@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { BodyKind } from '../protocol';
+import { BodyKind, PROTOCOL_VERSION } from '../protocol';
 import { E2eeState } from '../store/e2ee';
 
 type SessionModule = typeof import('../session');
@@ -224,7 +224,7 @@ describe('e2ee session', () => {
 
       expect(offer).toHaveLength(1);
       expect(offer[0]).toMatchObject({ verb: 'PRIVMSG', target: 'bob' });
-      expect(offer[0]?.body.startsWith('SIC-E2EE OFFER 1 ')).toBe(true);
+      expect(offer[0]?.body.startsWith(`SIC-E2EE OFFER ${PROTOCOL_VERSION} `)).toBe(true);
 
       const { parseCtcpFrame } = await import('../protocol');
       const frame = parseCtcpFrame(offer[0]?.body ?? '');
@@ -236,7 +236,7 @@ describe('e2ee session', () => {
 
       const accept = drain(bob);
       expect(accept[0]).toMatchObject({ verb: 'NOTICE', target: 'alice' });
-      expect(accept[0]?.body.startsWith('SIC-E2EE ACCEPT 1 ')).toBe(true);
+      expect(accept[0]?.body.startsWith(`SIC-E2EE ACCEPT ${PROTOCOL_VERSION} `)).toBe(true);
     });
 
     it('parks an inbound offer in `incoming` until the user acts on it', async () => {
@@ -310,7 +310,7 @@ describe('e2ee session', () => {
 
       await alice.session.offerEncryption('bob');
       const [offer] = drain(alice);
-      const body = (offer?.body ?? '').replace('OFFER 1 ', 'OFFER 99 ');
+      const body = (offer?.body ?? '').replace(`OFFER ${PROTOCOL_VERSION} `, 'OFFER 99 ');
       const { parseCtcpFrame } = await import('../protocol');
       const frame = parseCtcpFrame(body);
       if (frame?.type !== 'offer') {
@@ -994,6 +994,58 @@ describe('e2ee session', () => {
       }
 
       await expect(bob.session.decryptSealed('alice', result.sealed)).rejects.toThrow();
+    });
+  });
+
+  describe('replays', () => {
+    /** Alice's next message to Bob, sealed and reassembled on Bob's side, not yet decrypted */
+    const sealedFromAliceToBob = async (alice: Client, bob: Client, text: string): Promise<string> => {
+      const { parseCtcpFrame } = await import('../protocol');
+      await alice.session.sendEncrypted('bob', text, BodyKind.message);
+      for (const line of drain(alice)) {
+        const frame = parseCtcpFrame(line.body);
+        const result = frame?.type === 'cipher' ? bob.session.acceptCipherChunk('alice', frame) : undefined;
+        if (result?.status === 'complete') {
+          return result.sealed;
+        }
+      }
+      throw new Error('Message never completed reassembly');
+    };
+
+    it('refuses a message replayed into the session', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const sealed = await sealedFromAliceToBob(alice, bob, 'transfer 100');
+      await bob.session.decryptSealed('alice', sealed);
+
+      await expect(bob.session.decryptSealed('alice', sealed)).rejects.toThrow(/replayed/i);
+    });
+
+    it('accepts messages whose decryption finishes out of order', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const first = await sealedFromAliceToBob(alice, bob, 'first');
+      const second = await sealedFromAliceToBob(alice, bob, 'second');
+
+      await expect(bob.session.decryptSealed('alice', second)).resolves.toEqual({ kind: BodyKind.message, text: 'second' });
+      await expect(bob.session.decryptSealed('alice', first)).resolves.toEqual({ kind: BodyKind.message, text: 'first' });
+    });
+
+    it('counts afresh in a new session', async () => {
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      await bob.session.decryptSealed('alice', await sealedFromAliceToBob(alice, bob, 'old session'));
+
+      alice.session.endSession('bob', false);
+      bob.session.endSession('alice', false);
+      drain(alice);
+      await completeHandshake(alice, bob);
+
+      await expect(bob.session.decryptSealed('alice', await sealedFromAliceToBob(alice, bob, 'new session')))
+        .resolves.toEqual({ kind: BodyKind.message, text: 'new session' });
     });
   });
 
