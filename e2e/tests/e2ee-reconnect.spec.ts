@@ -2,7 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, dropConnectionWhileOffline, installWebSocketKillSwitch, testTag } from '../helpers';
-import { CTCP, ctcpBody, E2eePeer, handshakeKeys } from '../e2ee-peer';
+import { CTCP, ctcpBody } from '../ctcp';
+import { E2eePeer, handshakeKeys } from '../e2ee-peer';
 import { skipWithoutIrcv3, testServer } from '../test-server';
 
 /**

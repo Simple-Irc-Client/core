@@ -2,7 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, testTag, waitForPersistedChannels } from '../helpers';
-import { CTCP, ctcpBody, E2eePeer, FrameCollector, handshakeKeys } from '../e2ee-peer';
+import { CTCP, ctcpBody } from '../ctcp';
+import { E2eePeer, FrameCollector, handshakeKeys } from '../e2ee-peer';
 
 /**
  * End-to-end encryption, driven against a real ergo IRCd with a second real

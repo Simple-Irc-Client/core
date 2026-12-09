@@ -31,8 +31,8 @@ test.afterEach(() => {
 });
 
 test.describe('Channel events in chat history', () => {
-  test('rejoining after a kick shows what happened as history, without acting on it again', async ({}, testInfo) => {
-    const tag = testTag(testInfo);
+  test('rejoining after a kick shows what happened as history, without acting on it again', async () => {
+    const tag = testTag(test.info());
     const visitorNick = `eventsvisitor-${tag}`;
     const chatLog = page.getByTestId('chat-log');
 

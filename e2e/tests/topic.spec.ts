@@ -5,8 +5,8 @@ import { connectViaWizard, testTag } from '../helpers';
 let bot: IrcClient;
 let tag: string;
 
-test.beforeEach(async ({}, testInfo) => {
-  tag = testTag(testInfo);
+test.beforeEach(async () => {
+  tag = testTag(test.info());
 
   // Bot creates and owns #bot-topic-chan (gets ops as first joiner)
   bot = await createIrcClient(`topicbot-${tag}`);

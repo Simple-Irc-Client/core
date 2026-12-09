@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
 import { connectViaWizard, testTag } from '../helpers';
 import { skipWithoutIrcv3 } from '../test-server';
+import { CTCP, ctcpBody } from '../ctcp';
 
 let bot: IrcClient;
 let page: Page;
@@ -43,13 +44,13 @@ test.describe('Slash commands', () => {
   });
 
   test('/ping <nick> shows how long the user took to answer', async () => {
-    const ctcpPing = bot.waitForLine((line) => line.includes(`PRIVMSG ${bot.nick} :\x01PING `));
+    const ctcpPing = bot.waitForLine((line) => line.includes(`PRIVMSG ${bot.nick} :${CTCP}PING `));
     const messageInput = page.locator('#message-input');
     await messageInput.fill(`/ping ${bot.nick}`);
     await messageInput.press('Enter');
 
-    const token = /\x01PING (\S+)\x01/.exec(await ctcpPing)?.[1];
-    bot.sendNotice(`cmd-tester-${tag}`, `\x01PING ${token}\x01`);
+    const pingBody = ctcpBody(await ctcpPing);
+    bot.sendNotice(`cmd-tester-${tag}`, `${CTCP}${pingBody}${CTCP}`);
 
     await expect(page.getByTestId('chat-log').getByText(new RegExp(`^Ping reply from ${bot.nick}: \\d+ ms$`))).toBeVisible({ timeout: 10_000 });
   });
