@@ -1,4 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { get as idbGet, set as idbSet } from 'idb-keyval';
 import * as settingsFile from '@features/settings/store/settings';
 import { DEFAULT_CASE_MAPPING, namesEqual } from '@shared/lib/caseMapping';
 import { maxMessages, maxViewedMessages } from '@/config/config';
@@ -33,6 +34,8 @@ import {
   setUpdateMessage,
   setRenameChannel,
   migrateChannels,
+  setChannelsClearAll,
+  loadSavedChannels,
 } from '@features/channels/store/channels';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import type { Channel, ChannelExtended, Message } from '@shared/types';
@@ -1258,6 +1261,75 @@ describe('channels store', () => {
 
       // partialize runs on every mutation, so the untouched case must not allocate
       expect(persisted.openChannels[0]).toBe(before);
+    });
+  });
+
+  describe('leaving a network and coming back', () => {
+    const WRITE_DEBOUNCE_MS = 2000;
+
+    const savedWindows = (...names: string[]): string =>
+      JSON.stringify({
+        version: 3,
+        state: {
+          openChannels: names.map((name) => ({ ...savedChannel(name), messages: [createMessageAt(`${name}-1`, 'saved', name, '2026-01-01T00:00:00.000Z')] })),
+          openChannelsShortList: names.map(savedChannel),
+        },
+      });
+
+    const savedChannel = (name: string): ChannelExtended => ({
+      name,
+      category: ChannelCategory.channel,
+      unReadMessages: 0,
+      hasMention: false,
+      topic: '',
+      topicSetBy: '',
+      topicSetTime: 0,
+      messages: [],
+      typing: [],
+    }) as unknown as ChannelExtended;
+
+    const lastWrittenNames = (): string[] => {
+      const written = vi.mocked(idbSet).mock.lastCall?.[1] as string;
+      return (JSON.parse(written) as { state: { openChannels: { name: string }[] } }).state.openChannels.map((ch) => ch.name);
+    };
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      vi.mocked(idbGet).mockResolvedValue(savedWindows('#saved'));
+      await useChannelsStore.persist.rehydrate();
+      vi.mocked(idbSet).mockClear();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should keep the saved windows when the store is cleared on leaving', async () => {
+      setAddChannel('#joined', ChannelCategory.channel);
+
+      setChannelsClearAll();
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(idbSet)).toHaveBeenCalledOnce();
+      expect(lastWrittenNames()).toEqual(['#saved', '#joined']);
+    });
+
+    it('should bring the saved windows back beside the live ones on the next connection', async () => {
+      setChannelsClearAll();
+      setAddChannel('Status', ChannelCategory.status);
+
+      await loadSavedChannels();
+
+      expect(useChannelsStore.getState().openChannels.map((ch) => ch.name)).toEqual(['#saved', 'Status']);
+      expect(getMessages('#saved').map((message) => message.message)).toEqual(['saved']);
+    });
+
+    it('should not read the saved windows again while they are loaded', async () => {
+      vi.mocked(idbGet).mockClear();
+
+      await loadSavedChannels();
+
+      expect(vi.mocked(idbGet)).not.toHaveBeenCalled();
     });
   });
 });

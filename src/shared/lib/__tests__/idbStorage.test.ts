@@ -9,6 +9,7 @@ vi.mock('idb-keyval', () => ({
 }));
 
 const WRITE_DEBOUNCE_MS = 2000;
+const MAX_WRITE_DELAY_MS = 10_000;
 
 interface TestState {
   value: string;
@@ -24,6 +25,13 @@ describe('idbStorage', () => {
   const createStorage = () => {
     const storage = createServerScopedStorage<TestState>();
     created.push(storage);
+    return storage;
+  };
+
+  /** Writes only go to a key the storage has read, as the store does when it hydrates */
+  const createLoadedStorage = async () => {
+    const storage = createStorage();
+    await storage.getItem('sic-channels');
     return storage;
   };
 
@@ -105,17 +113,17 @@ describe('idbStorage', () => {
       await expect(storage.getItem('sic-channels')).resolves.toBeNull();
     });
 
-    it('should return null when IndexedDB is unavailable', async () => {
-      vi.mocked(get).mockRejectedValue(new Error('private browsing'));
+    it('should reject when IndexedDB cannot be read, rather than report nothing stored', async () => {
+      vi.mocked(get).mockRejectedValue(new Error('Connection to Indexed Database server lost'));
       const storage = createStorage();
 
-      await expect(storage.getItem('sic-channels')).resolves.toBeNull();
+      await expect(storage.getItem('sic-channels')).rejects.toThrow('Connection to Indexed Database server lost');
     });
   });
 
   describe('setItem', () => {
-    it('should not touch storage before the debounce elapses', () => {
-      const storage = createStorage();
+    it('should not touch storage before the debounce elapses', async () => {
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
 
@@ -123,7 +131,7 @@ describe('idbStorage', () => {
     });
 
     it('should write the payload once the debounce elapses', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
@@ -132,7 +140,7 @@ describe('idbStorage', () => {
     });
 
     it('should collapse a burst of updates into a single write of the last value', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       for (const value of ['a', 'b', 'c']) {
         storage.setItem('sic-channels', { state: { value }, version: 2 });
@@ -143,7 +151,7 @@ describe('idbStorage', () => {
     });
 
     it('should serialize only at flush time, so superseded states are never encoded', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
       let encoded = 0;
       const state = { get value() { encoded++; return 'a'; } };
 
@@ -159,7 +167,7 @@ describe('idbStorage', () => {
 
     it('should keep working when the write fails', async () => {
       vi.mocked(set).mockRejectedValue(new Error('quota exceeded'));
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       await expect(vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS)).resolves.not.toThrow();
@@ -167,7 +175,7 @@ describe('idbStorage', () => {
 
     it('should skip a value that cannot be serialized', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
       const circular: Record<string, unknown> = {};
       circular.self = circular;
 
@@ -178,7 +186,7 @@ describe('idbStorage', () => {
     });
 
     it('should write again after a flush', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
@@ -196,8 +204,8 @@ describe('idbStorage', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     };
 
-    it('should write a queued snapshot when the page is hidden', () => {
-      const storage = createStorage();
+    it('should write a queued snapshot when the page is hidden', async () => {
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       setVisibility('hidden');
@@ -206,7 +214,7 @@ describe('idbStorage', () => {
     });
 
     it('should not write again when the debounce would have fired', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       setVisibility('hidden');
@@ -215,8 +223,8 @@ describe('idbStorage', () => {
       expect(vi.mocked(set)).toHaveBeenCalledTimes(1);
     });
 
-    it('should ignore the page becoming visible', () => {
-      const storage = createStorage();
+    it('should ignore the page becoming visible', async () => {
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       setVisibility('visible');
@@ -232,8 +240,8 @@ describe('idbStorage', () => {
       expect(vi.mocked(set)).not.toHaveBeenCalled();
     });
 
-    it('should write a queued snapshot on pagehide', () => {
-      const storage = createStorage();
+    it('should write a queued snapshot on pagehide', async () => {
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       globalThis.dispatchEvent(new Event('pagehide'));
@@ -242,7 +250,7 @@ describe('idbStorage', () => {
     });
 
     it('should keep persisting normally after a hidden flush', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       setVisibility('hidden');
@@ -252,6 +260,82 @@ describe('idbStorage', () => {
 
       expect(vi.mocked(set)).toHaveBeenCalledTimes(2);
       expect(vi.mocked(set)).toHaveBeenLastCalledWith('sic-channels', JSON.stringify({ state: { value: 'b' }, version: 2 }));
+    });
+  });
+
+  describe('writing only to a key that was read', () => {
+    const queueWrite = (storage: ReturnType<typeof createStorage>, value: string): void => {
+      storage.setItem('sic-channels', { state: { value }, version: 2 });
+    };
+
+    it('should not overwrite what it could not read', async () => {
+      vi.mocked(get).mockRejectedValueOnce(new Error('Connection to Indexed Database server lost'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const storage = createStorage();
+      await storage.getItem('sic-channels').catch(() => undefined);
+
+      queueWrite(storage, 'empty');
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(set)).not.toHaveBeenCalled();
+    });
+
+    it('should write again once a later read succeeds', async () => {
+      vi.mocked(get).mockRejectedValueOnce(new Error('Connection to Indexed Database server lost'));
+      const storage = createStorage();
+      await storage.getItem('sic-channels').catch(() => undefined);
+      await storage.getItem('sic-channels');
+
+      queueWrite(storage, 'a');
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(set)).toHaveBeenCalledOnce();
+    });
+
+    it('should not write over another server that was never read', async () => {
+      localStorage.setItem('sic-settings', settings('PIrc', ['a.pirc.pl', 'b.pirc.pl'], 0));
+      const storage = await createLoadedStorage();
+      localStorage.setItem('sic-settings', settings('PIrc', ['a.pirc.pl', 'b.pirc.pl'], 1));
+
+      queueWrite(storage, 'from a');
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(set)).not.toHaveBeenCalled();
+    });
+
+    it('should save the queued value and then stop writing when released', async () => {
+      const storage = await createLoadedStorage();
+      queueWrite(storage, 'windows');
+
+      storage.release();
+      queueWrite(storage, 'cleared');
+      await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS);
+
+      expect(vi.mocked(set)).toHaveBeenCalledExactlyOnceWith('sic-channels', JSON.stringify({ state: { value: 'windows' }, version: 2 }));
+    });
+
+    it('should say whether the current key has been read', async () => {
+      const storage = createStorage();
+      expect(storage.isLoaded()).toBe(false);
+
+      await storage.getItem('sic-channels');
+      expect(storage.isLoaded()).toBe(true);
+
+      storage.release();
+      expect(storage.isLoaded()).toBe(false);
+    });
+  });
+
+  describe('write under constant changes', () => {
+    it('should write at least every few seconds even when changes never pause', async () => {
+      const storage = await createLoadedStorage();
+
+      for (let elapsed = 0; elapsed <= MAX_WRITE_DELAY_MS; elapsed += WRITE_DEBOUNCE_MS / 2) {
+        storage.setItem('sic-channels', { state: { value: String(elapsed) }, version: 2 });
+        await vi.advanceTimersByTimeAsync(WRITE_DEBOUNCE_MS / 2);
+      }
+
+      expect(vi.mocked(set)).toHaveBeenCalled();
     });
   });
 
@@ -266,7 +350,7 @@ describe('idbStorage', () => {
     });
 
     it('should drop a queued write so it cannot resurrect the removed data', async () => {
-      const storage = createStorage();
+      const storage = await createLoadedStorage();
 
       storage.setItem('sic-channels', { state: { value: 'a' }, version: 2 });
       await storage.removeItem('sic-channels');

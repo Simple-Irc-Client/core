@@ -2,6 +2,7 @@ import { get, set, del } from 'idb-keyval';
 import type { PersistStorage, StateStorage, StorageValue } from 'zustand/middleware';
 
 const WRITE_DEBOUNCE_MS = 2000;
+const MAX_WRITE_DELAY_MS = 10_000;
 
 const getServerStorageKey = (baseName: string): string => {
   try {
@@ -22,47 +23,64 @@ const getServerStorageKey = (baseName: string): string => {
 };
 
 const idbStorage: StateStorage = {
-  getItem: async (name: string): Promise<string | null> => {
-    try {
-      return (await get(name)) ?? null;
-    } catch {
-      return null;
-    }
-  },
+  // A failed read rejects: reporting "nothing stored" would let the next write replace what is there
+  getItem: async (name: string): Promise<string | null> => (await get(name)) ?? null,
   setItem: async (name: string, value: string): Promise<void> => {
     try {
       await set(name, value);
-    } catch {
-      // Silently fail — app works without persistence (private browsing, quota exceeded)
+    } catch (error) {
+      // The app works without persistence (private browsing, quota exceeded)
+      console.warn('Failed to persist state:', error);
     }
   },
   removeItem: async (name: string): Promise<void> => {
     try {
       await del(name);
-    } catch {
-      // Same as setItem
+    } catch (error) {
+      console.warn('Failed to remove persisted state:', error);
     }
   },
 };
 
-// Debounces JSON serialization too, not just the write (createJSONStorage re-encoded everything per mutation).
-// Holding the state object is safe because the stores update immutably
-export const createServerScopedStorage = <S>(): PersistStorage<S> & { dispose: () => void } => {
+export interface ServerScopedStorage<S> extends PersistStorage<S> {
+  /** Rejects when the saved state cannot be read. */
+  getItem: (name: string) => Promise<StorageValue<S> | null>;
+  /** Whether the selected server's saved state has been read, so writes may replace it. */
+  isLoaded: () => boolean;
+  /** Saves the queued state now and stops writing until the next read, so clearing the store keeps what is saved. */
+  release: () => void;
+  /** Only needed by tests; the app keeps one storage for its lifetime. */
+  dispose: () => void;
+}
+
+/**
+ * Writes go only to the key last read: a key that failed to read, or another server's key, is never overwritten
+ * with state that did not come from it.
+ *
+ * Debounces JSON serialization too, not just the write (createJSONStorage re-encoded everything per mutation).
+ * Holding the state object is safe because the stores update immutably.
+ */
+export const createServerScopedStorage = <S>(): ServerScopedStorage<S> => {
+  let loaded: { name: string; key: string } | null = null;
   let pendingWrite: ReturnType<typeof setTimeout> | null = null;
   let pendingValue: StorageValue<S> | null = null;
   let pendingKey: string | null = null;
+  let firstPendingAt = 0;
 
-  // Fire-and-forget: it also runs during page teardown, and idbStorage never rejects
-  const flush = (): void => {
+  const cancelPendingWrite = (): void => {
     if (pendingWrite !== null) {
       clearTimeout(pendingWrite);
       pendingWrite = null;
     }
-
-    const key = pendingKey;
-    const value = pendingValue;
     pendingKey = null;
     pendingValue = null;
+  };
+
+  // Fire-and-forget: it also runs during page teardown, and idbStorage.setItem never rejects
+  const flush = (): void => {
+    const key = pendingKey;
+    const value = pendingValue;
+    cancelPendingWrite();
 
     if (key === null || value === null) {
       return;
@@ -96,21 +114,22 @@ export const createServerScopedStorage = <S>(): PersistStorage<S> & { dispose: (
   }
 
   return {
-    /** Only needed by tests; the app keeps one storage for its lifetime. */
+    isLoaded: (): boolean => loaded !== null && loaded.key === getServerStorageKey(loaded.name),
+    release: (): void => {
+      flush();
+      loaded = null;
+    },
     dispose: (): void => {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
         globalThis.removeEventListener('pagehide', onPageHide);
       }
-      if (pendingWrite !== null) {
-        clearTimeout(pendingWrite);
-        pendingWrite = null;
-      }
-      pendingKey = null;
-      pendingValue = null;
+      cancelPendingWrite();
     },
     getItem: async (name: string): Promise<StorageValue<S> | null> => {
-      const raw = await idbStorage.getItem(getServerStorageKey(name));
+      const key = getServerStorageKey(name);
+      const raw = await idbStorage.getItem(key);
+      loaded = { name, key };
       if (raw === null) {
         return null;
       }
@@ -124,26 +143,25 @@ export const createServerScopedStorage = <S>(): PersistStorage<S> & { dispose: (
       }
     },
     setItem: (name: string, value: StorageValue<S>): void => {
-      pendingKey = getServerStorageKey(name);
-      pendingValue = value;
-
-      if (pendingWrite !== null) {
+      const key = getServerStorageKey(name);
+      if (key !== loaded?.key) {
+        return;
+      }
+      if (pendingWrite === null) {
+        firstPendingAt = Date.now();
+      } else {
         clearTimeout(pendingWrite);
       }
-      pendingWrite = setTimeout(flush, WRITE_DEBOUNCE_MS);
+      pendingKey = key;
+      pendingValue = value;
+      // Changes that never pause for the debounce still reach disk every MAX_WRITE_DELAY_MS
+      const delay = Math.min(WRITE_DEBOUNCE_MS, firstPendingAt + MAX_WRITE_DELAY_MS - Date.now());
+      pendingWrite = setTimeout(flush, Math.max(0, delay));
     },
     removeItem: async (name: string): Promise<void> => {
-      const key = getServerStorageKey(name);
-
       // A queued write would otherwise resurrect what was just removed
-      if (pendingWrite !== null) {
-        clearTimeout(pendingWrite);
-        pendingWrite = null;
-      }
-      pendingKey = null;
-      pendingValue = null;
-
-      await idbStorage.removeItem(key);
+      cancelPendingWrite();
+      await idbStorage.removeItem(getServerStorageKey(name));
     },
   };
 };
