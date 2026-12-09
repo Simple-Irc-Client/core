@@ -1,55 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { fillTestServer, getServerPassword, skipBouncerAccount, testServerAddress, projectTag } from '../helpers';
-
+import { fillNickStep, fillServerStepAndConnect, projectTag, readEncryptedPassword, skipBouncerAccount, testServerAddress, triggerPasswordRequired } from '../helpers';
 
 const NICKSERV_PASSWORD = 'CorrectHorseBattery42';
-
-/** Fill in nick step and advance to the server step. */
-const fillNickStep = async (page: Page, nick: string): Promise<void> => {
-  await page.getByLabel('Enter your nickname').fill(nick);
-  await page.getByRole('button', { name: 'Next' }).click();
-};
-
-/** Fill in server step with the project's test server and click Next. */
-const fillServerStepAndConnect = async (page: Page): Promise<void> => {
-  await fillTestServer(page);
-  await page.getByLabel('Server password').fill(getServerPassword());
-  await page.getByRole('button', { name: 'Next' }).click();
-  await skipBouncerAccount(page);
-};
-
-/**
- * Flag the current nick as password-protected and jump to the wizard's
- * password step — exactly what kernel.ts's onNotice does once it sees a
- * "This nickname is registered..." NOTICE from NickServ.
- *
- * We can't send that NOTICE for real here: ergo (the test ircd) hardcodes
- * "NickServ" as a reserved/impersonation-protected nickname, so no bot can
- * ever connect as NickServ to send it. Instead we call the exact same store
- * actions the real notice handler calls. Vite's dev server serves unbundled
- * ES modules, so importing this module URL from inside the page resolves to
- * the very same module instance — and the same live Zustand store — the
- * running app is using, not a separate copy.
- */
-const triggerPasswordRequired = (page: Page): Promise<void> =>
-  page.evaluate(async () => {
-    // @ts-expect-error - resolved by Vite's dev server at runtime in the browser page;
-    // e2e/ isn't part of the tsc project (tsconfig.json only includes "src"), and there
-    // is no real module for tsc to resolve here regardless.
-    const settings = await import('/src/features/settings/store/settings.ts');
-    settings.setIsPasswordRequired(true);
-    settings.setWizardStep('password');
-  });
-
-/** Read the encrypted server password saved for the current server out of localStorage. */
-const readEncryptedPassword = (page: Page): Promise<string | undefined> =>
-  page.evaluate(() => {
-    const raw = localStorage.getItem('sic-settings');
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as { state?: { server?: { network?: string }; serverPasswords?: Record<string, { encrypted: string }> } };
-    const network = parsed.state?.server?.network;
-    return network ? parsed.state?.serverPasswords?.[network]?.encrypted : undefined;
-  });
 
 /** Read the live (not-yet-persisted) current nick straight from the running app's store. */
 const readCurrentNick = (page: Page): Promise<string> =>
