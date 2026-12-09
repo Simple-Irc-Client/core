@@ -705,15 +705,76 @@ describe('e2ee session', () => {
       expect(alice.pins.getPin('alice-net', 'nick:bob[1]')).toBeDefined();
     });
 
-    it('anchors the pin to a services account when the peer has one', async () => {
+    it('pins a peer with a services account under the account and the nick', async () => {
       accounts.set('bob', 'BobAccount');
       const alice = await createClient('alice');
       const bob = await createClient('bob');
 
       await completeHandshake(alice, bob);
 
-      expect(alice.pins.getPin('alice-net', 'account:bobaccount')).toBeDefined();
-      expect(alice.pins.getPin('alice-net', 'nick:bob')).toBeUndefined();
+      expect(alice.pins.getPin('alice-net', 'account:bobaccount')?.identityKeyB64).toBeDefined();
+      expect(alice.pins.getPin('alice-net', 'nick:bob')).toEqual(alice.pins.getPin('alice-net', 'account:bobaccount'));
+    });
+
+    /** Bob, logged in to his account, has a session with Alice; then it ends */
+    const pinBobByAccount = async (): Promise<{ alice: Client; realFingerprint: string | undefined }> => {
+      accounts.set('bob', 'BobAccount');
+      const alice = await createClient('alice');
+      const bob = await createClient('bob');
+      await completeHandshake(alice, bob);
+      const realFingerprint = alice.store.getSession('bob')?.theirFingerprint;
+      alice.session.endSession('bob', false);
+      drain(alice);
+      return { alice, realFingerprint };
+    };
+
+    /** Someone with another identity key offers to Alice as `bob` */
+    const offerAsImpostor = async (alice: Client): Promise<void> => {
+      const impostor = await createClient('bob', 'impostor-net');
+      await impostor.session.offerEncryption('alice');
+      const { parseCtcpFrame } = await import('../protocol');
+      const frame = parseCtcpFrame(drain(impostor)[0]?.body ?? '');
+      if (frame?.type !== 'offer') {
+        throw new Error('expected an offer frame');
+      }
+      await alice.session.handleHandshakeFrame('bob', frame, 'privmsg');
+    };
+
+    it('warns when someone not logged in takes the nick of a peer pinned by account', async () => {
+      const { alice, realFingerprint } = await pinBobByAccount();
+      accounts.delete('bob');
+
+      await offerAsImpostor(alice);
+
+      expect(alice.store.getSession('bob')).toMatchObject({ state: E2eeState.fingerprintChanged, expectedFingerprint: realFingerprint });
+    });
+
+    it('warns when someone logged in to another account takes the nick', async () => {
+      const { alice, realFingerprint } = await pinBobByAccount();
+      accounts.set('bob', 'MalloryAccount');
+
+      await offerAsImpostor(alice);
+
+      expect(alice.store.getSession('bob')).toMatchObject({ state: E2eeState.fingerprintChanged, expectedFingerprint: realFingerprint });
+    });
+
+    it('trusts the account\'s pin over a nick someone else held before', async () => {
+      const alice = await createClient('alice');
+      const carol = await createClient('bob', 'carol-net');
+      await completeHandshake(alice, carol);
+      alice.session.endSession('bob', false);
+      drain(alice);
+      // Bob, logged in, first talks to Alice as `bobby`; one identity per network
+      accounts.set('bobby', 'BobAccount');
+      await completeHandshake(alice, await createClient('bobby', 'bob-net'));
+      alice.session.endSession('bobby', false);
+      drain(alice);
+
+      accounts.set('bob', 'BobAccount');
+      await completeHandshake(alice, await createClient('bob', 'bob-net'));
+
+      expect(alice.store.getSessionState('bob')).toBe(E2eeState.active);
+      expect(alice.pins.getPin('alice-net', 'nick:bob')?.identityKeyB64).toBe(alice.pins.getPin('alice-net', 'account:bobaccount')?.identityKeyB64);
     });
 
     it('blocks instead of re-keying when the identity behind a nick changes', async () => {
