@@ -9,26 +9,18 @@ export function isSafeUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     
-    // Block dangerous protocols
     const dangerousProtocols = ['javascript:', 'data:', 'vbscript:', 'about:', 'file:'];
     if (dangerousProtocols.includes(parsed.protocol.toLowerCase())) {
       return false;
     }
     
-    // Only allow http and https
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
 }
 
-/**
- * Stricter check for URLs loaded as sub-resources (e.g. <img> avatars and
- * inline images). Unlike isSafeUrl (which permits http for navigation/links),
- * this requires https — http sources are blocked as mixed content in the
- * secure desktop webview — and rejects private/internal hosts so untrusted
- * URLs can't probe the local network.
- */
+// For <img> sources: https only (mixed content in the desktop webview), no private hosts (network probing)
 export function isSafeImageUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -58,25 +50,51 @@ function parseHexColor(hex: string): [number, number, number] | null {
   return [r, g, b];
 }
 
-function parseCssColorToRgb(color: string): [number, number, number] | null {
-  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(color);
-  if (rgbMatch) { return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])]; }
-  if (color.startsWith('#')) { return parseHexColor(color); }
-  // For named colors, use a temporary element
-  if (typeof document !== 'undefined') {
-    const el = document.createElement('span');
-    el.style.color = color;
-    document.body.appendChild(el);
-    const computed = getComputedStyle(el).color;
-    document.body.removeChild(el);
-    const m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(computed);
-    if (m) { return [Number(m[1]), Number(m[2]), Number(m[3])]; }
+let colorCanvasContext: CanvasRenderingContext2D | null | undefined;
+
+// Canvas converts any color syntax (oklch(), lab(), ...) to sRGB; computed style keeps those as-is
+function resolveColorViaCanvas(color: string): [number, number, number] | null {
+  if (colorCanvasContext === undefined) {
+    const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+    canvas?.setAttribute('width', '1');
+    canvas?.setAttribute('height', '1');
+    colorCanvasContext = canvas?.getContext('2d', { willReadFrequently: true }) ?? null;
   }
-  return null;
+  const ctx = colorCanvasContext;
+  if (!ctx) { return null; }
+  ctx.fillStyle = color; // callers pass a color the engine already accepted
+  ctx.clearRect(0, 0, 1, 1);
+  ctx.fillRect(0, 0, 1, 1);
+  const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data;
+  return a === 0 ? null : [r, g, b];
 }
 
-/** Relative luminance per WCAG 2.0 */
-function relativeLuminance(r: number, g: number, b: number): number {
+const RGB_FUNCTION_RE = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)$/;
+
+/** Null when unresolvable or fully transparent (e.g. an unset `background-color`). */
+export function cssColorToRgb(color: string): [number, number, number] | null {
+  const value = color.trim();
+  if (value.startsWith('#')) { return parseHexColor(value); }
+  const rgbMatch = RGB_FUNCTION_RE.exec(value);
+  if (rgbMatch) {
+    if (rgbMatch[4] !== undefined && Number(rgbMatch[4]) === 0) { return null; }
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+  }
+  if (value === '' || value === 'transparent') { return null; }
+  if (typeof document !== 'undefined') {
+    const el = document.createElement('span');
+    el.style.color = value;
+    if (el.style.color === '') { return null; } // not a color at all
+    document.body.appendChild(el);
+    const computed = getComputedStyle(el).color;
+    el.remove();
+    const m = RGB_FUNCTION_RE.exec(computed);
+    if (m) { return [Number(m[1]), Number(m[2]), Number(m[3])]; }
+  }
+  return resolveColorViaCanvas(value);
+}
+
+export function relativeLuminance(r: number, g: number, b: number): number {
   const linearize = (c: number) => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   return 0.2126 * linearize(r / 255) + 0.7152 * linearize(g / 255) + 0.0722 * linearize(b / 255);
 }
@@ -113,49 +131,49 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   ];
 }
 
+const contrastRatio = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+const toHex = ([r, g, b]: [number, number, number]): string =>
+  `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+
+export const LIGHT_BACKGROUND_LUMINANCE = 0.95;
+export const DARK_BACKGROUND_LUMINANCE = 0.05;
+
 const MIN_CONTRAST_RATIO = 3.0;
+const READABLE_COLOR_CACHE_LIMIT = 500;
+const readableColorCache = new Map<string, string>();
 
-/**
- * Adjusts a nick color to ensure readable contrast against the theme background.
- * Returns the adjusted color as a hex string, or the original if already readable.
- */
-export function ensureNickContrast(color: string, isDark: boolean): string {
-  const rgb = parseCssColorToRgb(color);
-  if (!rgb) { return color; }
+/** Shifts lightness (keeping hue) until the color reaches 3:1 contrast on the given background. */
+export function ensureReadableColor(color: string, backgroundLuminance: number): string {
+  const cacheKey = `${color}|${backgroundLuminance.toFixed(3)}`;
+  const cached = readableColorCache.get(cacheKey);
+  if (cached !== undefined) { return cached; }
 
-  const bgLuminance = isDark ? 0.05 : 0.95; // approximate dark/light background luminance
-  const colorLuminance = relativeLuminance(...rgb);
-
-  const lighter = Math.max(bgLuminance, colorLuminance);
-  const darker = Math.min(bgLuminance, colorLuminance);
-  const ratio = (lighter + 0.05) / (darker + 0.05);
-
-  if (ratio >= MIN_CONTRAST_RATIO) { return color; }
-
-  // Adjust lightness to meet contrast ratio
-  const [h, s, l] = rgbToHsl(...rgb);
-  let newL = l;
-  const step = isDark ? 0.05 : -0.05;
-  for (let i = 0; i < 20; i++) {
-    newL = Math.max(0, Math.min(1, newL + step));
-    const [nr, ng, nb] = hslToRgb(h, s, newL);
-    const newLum = relativeLuminance(nr, ng, nb);
-    const newLighter = Math.max(bgLuminance, newLum);
-    const newDarker = Math.min(bgLuminance, newLum);
-    const newRatio = (newLighter + 0.05) / (newDarker + 0.05);
-    if (newRatio >= MIN_CONTRAST_RATIO) {
-      const toHex = (v: number) => v.toString(16).padStart(2, '0');
-      return `#${toHex(nr)}${toHex(ng)}${toHex(nb)}`;
-    }
-  }
-
-  // Fallback: return a readable default
-  const [fr, fg, fb] = hslToRgb(h, s, newL);
-  const toHex = (v: number) => v.toString(16).padStart(2, '0');
-  return `#${toHex(fr)}${toHex(fg)}${toHex(fb)}`;
+  const result = computeReadableColor(color, backgroundLuminance);
+  // Message colors are sender-controlled (\x04 hex), so bound the cache
+  if (readableColorCache.size >= READABLE_COLOR_CACHE_LIMIT) { readableColorCache.clear(); }
+  readableColorCache.set(cacheKey, result);
+  return result;
 }
 
-// IRC nick validation: RFC 2812 allows letters, digits, and special chars - [ ] \ ` ^ { } |
+function computeReadableColor(color: string, backgroundLuminance: number): string {
+  const rgb = cssColorToRgb(color);
+  if (!rgb) { return color; }
+  if (contrastRatio(backgroundLuminance, relativeLuminance(...rgb)) >= MIN_CONTRAST_RATIO) { return color; }
+
+  // A mid-grey background may need either direction
+  const darken = contrastRatio(backgroundLuminance, 0) >= contrastRatio(backgroundLuminance, 1);
+  const [h, s, l] = rgbToHsl(...rgb);
+  let adjusted = rgb;
+  for (let newL = l; darken ? newL > 0 : newL < 1;) {
+    newL = Math.max(0, Math.min(1, newL + (darken ? -0.05 : 0.05)));
+    adjusted = hslToRgb(h, s, newL);
+    if (contrastRatio(backgroundLuminance, relativeLuminance(...adjusted)) >= MIN_CONTRAST_RATIO) { break; }
+  }
+  return toHex(adjusted);
+}
+
+// RFC 2812 nick characters
 const VALID_NICK_RE = /^[a-zA-Z\d\-_[\]\\`^{}|]+$/;
 const DEFAULT_MAX_NICK_LENGTH = 50;
 
@@ -166,15 +184,12 @@ export function isValidNick(nick: string, maxLength: number = DEFAULT_MAX_NICK_L
 export function isPrivateHost(host: string): boolean {
   const lower = host.toLowerCase();
 
-  // Localhost variants
   if (lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]') {
     return true;
   }
 
-  // IPv6 in brackets
   const ip = (lower.startsWith('[') && lower.endsWith(']')) ? lower.slice(1, -1) : lower;
 
-  // IPv4 private ranges
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
   if (ipv4Match) {
     const [, a = 0, b = 0] = ipv4Match.map(Number);
@@ -186,12 +201,10 @@ export function isPrivateHost(host: string): boolean {
     if (a === 0) return true;                            // 0.0.0.0/8
   }
 
-  // IPv6 private
   if (ip.startsWith('fc') || ip.startsWith('fd')) return true;  // ULA
   if (ip.startsWith('fe80')) return true;                        // link-local
   if (ip === '::') return true;                                  // unspecified
 
-  // IPv4-mapped IPv6
   const v4MappedMatch = /^::(?:ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(ip);
   if (v4MappedMatch && v4MappedMatch[1]) {
     return isPrivateHost(v4MappedMatch[1]);
@@ -203,16 +216,14 @@ export function isPrivateHost(host: string): boolean {
   return false;
 }
 
-/** Redact sensitive IRC messages (credentials, passwords) for safe debug logging */
-const SENSITIVE_IRC_PATTERNS = /^(AUTHENTICATE |PASS |:.* PRIVMSG\s+NickServ\s+:IDENTIFY )/i;
+// Lines whose credentials are redacted from debug logs
+const SENSITIVE_IRC_PATTERNS = /^(AUTHENTICATE |PASS |:.* PRIVMSG\s+NickServ(?:@\S+)?\s+:IDENTIFY )/i;
 export function redactSensitiveIrc(line: string): string {
   if (SENSITIVE_IRC_PATTERNS.test(line)) {
     const spaceIdx = line.indexOf(' ');
     if (spaceIdx === -1) { return line; }
-    // For ":sender PRIVMSG NickServ :IDENTIFY ...", keep up to "IDENTIFY"
-    const identifyMatch = line.match(/^(:.* PRIVMSG\s+NickServ\s+:IDENTIFY)\s/i);
+    const identifyMatch = line.match(/^(:.* PRIVMSG\s+NickServ(?:@\S+)?\s+:IDENTIFY)\s/i);
     if (identifyMatch) { return `${identifyMatch[1]} ***`; }
-    // For "AUTHENTICATE <payload>" or "PASS <password>"
     return `${line.substring(0, spaceIdx)} ***`;
   }
   return line;

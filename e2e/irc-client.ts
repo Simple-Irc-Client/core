@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { PASSWORD_FILE } from './global-setup';
+import { testServer } from './test-server';
 
 /**
  * Pattern to match RPL_WELCOME (001) from a server
@@ -49,6 +50,11 @@ const CAP_MAX_RETRIES = 2;
  */
 const CAP_LS_PATTERN = /(?:^|\s)CAP \S+ LS(\s\*)?\s*:?(.*)/;
 const CAP_ACK_PATTERN = /(?:^|\s)CAP \S+ ACK\s/;
+const AUTHENTICATE_CONTINUE_PATTERN = /^(@\S+ )?(:\S+ )?AUTHENTICATE \+$/;
+/** RPL_SASLSUCCESS (903) */
+const RPL_SASLSUCCESS_PATTERN = /^(@\S+ )?:[^\s!@]+ 903 /;
+/** ERR_NICKLOCKED (902), ERR_SASLFAIL (904), ERR_SASLTOOLONG (905), ERR_SASLABORTED (906) */
+const ERR_SASL_PATTERN = /^(@\S+ )?:[^\s!@]+ 90[2456] /;
 
 /** Strip CR/LF to prevent IRC line injection */
 const stripCRLF = (input: string): string => input.replace(/[\r\n]/g, '');
@@ -65,6 +71,13 @@ interface RawIrcClientOptions {
   pongTimeout?: number;
   /** Capabilities to request from the server during CAP negotiation */
   requestCaps?: string[];
+  /** Log in with SASL PLAIN during registration */
+  sasl?: SaslCredentials;
+}
+
+export interface SaslCredentials {
+  account: string;
+  password: string;
 }
 
 /**
@@ -84,6 +97,7 @@ class RawIrcClient extends EventEmitter {
   private capEndSent = false;
   private requestedCaps: string[] = [];
   private availableCaps: string[] = [];
+  private sasl?: SaslCredentials;
 
   get connected(): boolean {
     return this.socket?.writable ?? false;
@@ -116,7 +130,8 @@ class RawIrcClient extends EventEmitter {
     this.capRetryCount = 0;
     this.capResponseReceived = false;
     this.capEndSent = false;
-    this.requestedCaps = options.requestCaps ?? [];
+    this.sasl = options.sasl;
+    this.requestedCaps = [...(options.requestCaps ?? []), ...(options.sasl ? ['sasl'] : [])];
     this.availableCaps = [];
     this.send('CAP LS 302');
     this.startCapResponseTimer();
@@ -199,10 +214,28 @@ class RawIrcClient extends EventEmitter {
     }
 
     if (CAP_ACK_PATTERN.test(line)) {
-      if (!this.capEndSent) {
-        this.capEndSent = true;
-        this.send('CAP END');
+      if (this.sasl && /[ :]sasl(\s|$)/.test(line)) {
+        this.send('AUTHENTICATE PLAIN');
+      } else {
+        this.endCapNegotiation();
       }
+      return;
+    }
+
+    if (this.sasl && AUTHENTICATE_CONTINUE_PATTERN.test(line)) {
+      const { account, password } = this.sasl;
+      this.send(`AUTHENTICATE ${Buffer.from(`${account}\0${account}\0${password}`).toString('base64')}`);
+      return;
+    }
+
+    if (RPL_SASLSUCCESS_PATTERN.test(line)) {
+      this.endCapNegotiation();
+      return;
+    }
+
+    if (ERR_SASL_PATTERN.test(line)) {
+      this.emit('error', new Error(`SASL login failed: ${line}`));
+      this.endCapNegotiation();
       return;
     }
 
@@ -212,6 +245,13 @@ class RawIrcClient extends EventEmitter {
 
     if (ERR_NICKNAMEINUSE_PATTERN.test(line)) {
       this.emit('nick_in_use');
+    }
+  }
+
+  private endCapNegotiation(): void {
+    if (!this.capEndSent) {
+      this.capEndSent = true;
+      this.send('CAP END');
     }
   }
 
@@ -280,15 +320,18 @@ export class IrcClient {
   readonly nick: string;
   private readonly password?: string;
   private readonly requestCaps?: string[];
+  private readonly sasl?: SaslCredentials;
+  private roundTrips = 0;
 
-  constructor(nick: string, password?: string, requestCaps?: string[]) {
+  constructor(nick: string, password?: string, requestCaps?: string[], sasl?: SaslCredentials) {
     this.nick = nick;
     this.password = password;
     this.requestCaps = requestCaps;
+    this.sasl = sasl;
     this.client = new RawIrcClient();
   }
 
-  async connect(host = '127.0.0.1', port = 6667): Promise<void> {
+  async connect(host = '127.0.0.1', port = testServer().ircPort): Promise<void> {
     return new Promise((resolve, reject) => {
       let nickAttempt = 0;
       const tryNick = () => this.nick + (nickAttempt > 0 ? String(nickAttempt) : '');
@@ -312,7 +355,7 @@ export class IrcClient {
         this.client.off('nick_in_use', onNickInUse);
         reject(err);
       });
-      this.client.connect({ host, port, nick: this.nick, password: this.password, username: this.nick, gecos: this.nick, requestCaps: this.requestCaps });
+      this.client.connect({ host, port, nick: this.nick, password: this.password, username: this.nick, gecos: this.nick, requestCaps: this.requestCaps, sasl: this.sasl });
     });
   }
 
@@ -350,6 +393,50 @@ export class IrcClient {
 
   sendMessage(target: string, message: string): void {
     this.client.send(`PRIVMSG ${target} :${message}`);
+  }
+
+  /**
+   * Record every line the server sends us from now on.
+   *
+   * Needed to assert what actually crossed the wire — an E2EE test that only
+   * checks the UI proves nothing about whether the plaintext leaked.
+   */
+  captureLines(): { lines: string[]; stop: () => void } {
+    const lines: string[] = [];
+    const handler = (line: string, incoming: boolean): void => {
+      if (incoming) {
+        lines.push(line);
+      }
+    };
+    this.client.on('raw', handler);
+
+    return { lines, stop: (): void => { this.client.off('raw', handler); } };
+  }
+
+  /** Wait for an incoming line matching `predicate`, or reject on timeout. */
+  async waitForLine(predicate: (line: string) => boolean, timeoutMs = 15_000): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const handler = (line: string, incoming: boolean): void => {
+        if (incoming && predicate(line)) {
+          clearTimeout(timer);
+          this.client.off('raw', handler);
+          resolve(line);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.client.off('raw', handler);
+        reject(new Error('Timed out waiting for a matching IRC line'));
+      }, timeoutMs);
+      this.client.on('raw', handler);
+    });
+  }
+
+  /** Resolves once the server has handled every line sent before this: it answers a PING in turn */
+  async roundTrip(): Promise<void> {
+    const token = `sync-${++this.roundTrips}`;
+    const pong = this.waitForLine((line) => / PONG /.test(line) && line.endsWith(token));
+    this.client.send(`PING ${token}`);
+    await pong;
   }
 
   sendAction(target: string, text: string): void {
@@ -401,9 +488,35 @@ export class IrcClient {
   }
 }
 
-export const createIrcClient = async (nick: string, host = '127.0.0.1', port = 6667, requestCaps?: string[]): Promise<IrcClient> => {
+export const createIrcClient = async (nick: string, host = '127.0.0.1', port = testServer().ircPort, requestCaps?: string[]): Promise<IrcClient> => {
   const password = readFileSync(PASSWORD_FILE, 'utf8');
   const client = new IrcClient(nick, password, requestCaps);
   await client.connect(host, port);
   return client;
+};
+
+/** A NickServ account on the test server, left logged out so the app can log in to it */
+export const registerAccount = async (credentials: SaslCredentials): Promise<void> => {
+  await withRegistrar(credentials);
+};
+
+/** Registers an account whose SASL logins all attach to one session: ergo's stand-in for a bouncer */
+export const registerMulticlientAccount = async (credentials: SaslCredentials): Promise<void> => {
+  await withRegistrar(credentials, async (registrar) => {
+    const multiclient = registrar.waitForLine((line) => line.includes('Multiclient functionality is currently enabled'));
+    registrar.sendMessage('NickServ', 'SET MULTICLIENT ON');
+    await multiclient;
+  });
+};
+
+/** Registers the account, lets `configure` set it up, then disconnects to free the nick for the next login */
+const withRegistrar = async ({ account, password }: SaslCredentials, configure?: (registrar: IrcClient) => Promise<void>): Promise<void> => {
+  const registrar = await createIrcClient(account);
+  const created = registrar.waitForLine((line) => line.includes('Account created'));
+  registrar.sendMessage('NickServ', `REGISTER ${password}`);
+  await created;
+  await configure?.(registrar);
+  const closed = registrar.waitForLine((line) => line.startsWith('ERROR'));
+  registrar.disconnect();
+  await closed;
 };

@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import Typing from '../Typing';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as settingsStore from '@features/settings/store/settings';
 
 vi.mock('react-i18next', () => ({
@@ -27,17 +28,7 @@ describe('Typing', () => {
       } as ReturnType<typeof settingsStore.useSettingsStore.getState>)
     );
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({
-        topic: '',
-        messages: [],
-        users: [],
-        typing,
-        setUpdateTopic: vi.fn(),
-        setUpdateMessages: vi.fn(),
-        setUpdateUsers: vi.fn(),
-        setUpdateTyping: vi.fn(),
-        setClearAll: vi.fn(),
-      })
+      selector(currentStoreState({ typing }))
     );
   };
 
@@ -49,6 +40,8 @@ describe('Typing', () => {
 
       expect(container.querySelector('.text-xs')).toBeInTheDocument();
       expect(container.textContent).toBe('');
+      // Themes style the idle line through `.sic-typing:empty`, so it must have no children at all
+      expect(container.querySelector('.sic-typing')?.childNodes).toHaveLength(0);
     });
 
     it('should render single user typing', () => {

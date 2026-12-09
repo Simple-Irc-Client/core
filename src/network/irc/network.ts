@@ -1,14 +1,19 @@
-import { localBackendHost, localBackendPort, localBackendPath, encryptionKey, gatewayHost, gatewayPort, gatewayPath, isGatewayMode } from '@/config/config';
+import { defaultQuitMessage, localBackendHost, localBackendPort, localBackendPath, encryptionKey, gatewayHost, gatewayPort, gatewayPath, isGatewayMode } from '@/config/config';
 import { type Server } from './servers';
 import { parseServer } from './helpers';
-import { resetCapabilityState, isCapabilityEnabled } from './capabilities';
-import { setSaslCredentials, resetSaslState, clearSaslCredentials, saveSaslCredentialsForReconnect, restoreSaslCredentials, clearSavedCredentials } from './sasl';
+import { formatHostPort } from './hostPort';
+import { isCapabilityEnabled } from './capabilities';
+import { setSaslCredentials, forgetSessionCredentials, restoreSaslCredentials, getSaslState, isIdentifySent, markIdentifySent } from './sasl';
+import { noteServiceRequest } from './serviceRequests';
+import { endIrcSession } from './session';
+import { serviceMessage } from './services';
 import { setCurrentConnectionInfo, resetSTSSessionState } from './sts';
 import { getSTSPolicy, hasValidSTSPolicy } from './store/stsStore';
 import { setAddMessageToAllChannels, clearAllTyping } from '@features/channels/store/channels';
-import { getServer, getCurrentNick, setNick, setIsConnected, setIsConnecting, getEncryptedPassword, getPasswordNick } from '@features/settings/store/settings';
+import { getServer, getCurrentChannelName, getCurrentNick, getIsWizardCompleted, setNick, setIsConnected, setIsConnecting, getEncryptedPassword, getPasswordNick, getLineLenLimit, isSameName } from '@features/settings/store/settings';
 import { v4 as uuidv4 } from 'uuid';
 import { MessageCategory } from '@shared/types';
+import { MessageColor } from '@/config/theme';
 import i18next from '@/app/i18n';
 import { initEncryption, decryptPersistent } from '@/network/encryption';
 import {
@@ -20,24 +25,17 @@ import {
   setDirectEventCallback,
   setDirectEncryption,
 } from './transport';
-import { clearAllBatches, clearPendingLabels } from './batch';
+import { createLabel, type LabeledRequest } from './labels';
+import { beginGatewayConnection, forgetGatewaySession, hasGatewaySession } from './gatewaySession';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const eventHandlers: Record<string, ((data: any) => void)[]> = {};
 
-// Inactivity watchdog: if no inbound data arrives within this window, treat the
-// connection as dead and reconnect. Safe to keep tight (~4 keepalive cycles)
-// precisely because of the active keepalive below — on a healthy link the
-// server's PONG to our PING is inbound traffic every ~30s, so reaching this
-// limit means several missed pings = genuinely dead.
+// No inbound data for this long = dead. Tight is safe: the keepalive's PONG arrives every ~30s
 const INACTIVITY_TIMEOUT_MS = 120 * 1000;
 let inactivityTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-// Active keepalive: core sends a client->server PING on this interval so
-// liveness no longer depends on the server's own (configurable) ping cadence.
-// It lives here, transport-agnostic, so it covers both the WebSocket and Tauri
-// transports (network-rs is a pure pipe and speaks no IRC). The server's PONG
-// is inbound traffic that resets the watchdog above.
+// Our own PING, so liveness doesn't depend on the server's ping cadence (covers both transports)
 const KEEPALIVE_INTERVAL_MS = 30 * 1000;
 let keepaliveTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -50,12 +48,13 @@ const stopKeepalive = (): void => {
 
 const startKeepalive = (): void => {
   stopKeepalive();
+  // Immediately, so the lag indicator has a reading right after connect
+  ircSendRawMessage(`PING :${Date.now()}`);
   keepaliveTimerId = setInterval(() => {
     ircSendRawMessage(`PING :${Date.now()}`);
   }, KEEPALIVE_INTERVAL_MS);
 };
 
-// Reconnection retry tracking
 const MAX_INACTIVITY_RECONNECT_RETRIES = 3;
 let inactivityReconnectRetries = 0;
 let isReconnecting = false;
@@ -65,9 +64,23 @@ export const getIsReconnecting = (): boolean => isReconnecting;
 
 const cancelReconnect = (): void => {
   isReconnecting = false;
+  cancelScheduledAttempt();
+};
+
+const cancelScheduledAttempt = (): void => {
   if (reconnectTimeoutId !== null) {
     clearTimeout(reconnectTimeoutId);
     reconnectTimeoutId = null;
+  }
+};
+
+export const STS_UPGRADE_DELAY_MS = 1000;
+let stsUpgradeTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+const cancelSTSUpgrade = (): void => {
+  if (stsUpgradeTimeoutId !== null) {
+    clearTimeout(stsUpgradeTimeoutId);
+    stsUpgradeTimeoutId = null;
   }
 };
 
@@ -76,15 +89,11 @@ export const resetInactivityReconnectRetries = (): void => {
   cancelReconnect();
 };
 
-/**
- * Schedule a reconnection attempt. Posts a status message and queues ircReconnect
- * after a brief delay. If max retries are exhausted, shows an error instead.
- */
 const scheduleReconnectAttempt = (): void => {
   if (inactivityReconnectRetries >= MAX_INACTIVITY_RECONNECT_RETRIES) {
-    // Max retries reached - clear saved credentials and stop
+    // Retries exhausted
     isReconnecting = false;
-    clearSavedCredentials();
+    forgetSessionCredentials();
     setAddMessageToAllChannels({
       id: uuidv4(),
       message: i18next.t('kernel.inactivityTimeoutMaxRetries'),
@@ -104,47 +113,43 @@ const scheduleReconnectAttempt = (): void => {
     }),
     time: new Date().toISOString(),
     category: MessageCategory.info,
+    color: MessageColor.info,
   });
 
   reconnectTimeoutId = setTimeout(() => {
     reconnectTimeoutId = null;
-    void ircReconnect().then((success) => {
+    // The attempt-counter message above already announces it
+    void ircReconnect({ announce: false }).then((success) => {
       if (!success) {
-        // ircReconnect couldn't initiate (no server/nick) - retry or give up
+        // No server/nick to reconnect with
         scheduleReconnectAttempt();
       }
     }).catch(() => {
-      // ircReconnect threw (e.g., invalid server config) - retry or give up
+      // e.g. invalid server config
       scheduleReconnectAttempt();
     });
   }, 2000);
 };
 
-/**
- * Called by the kernel when a WebSocket close event occurs during a reconnection cycle.
- * This means the reconnection attempt's WebSocket failed to connect.
- * Schedules another retry if retries remain.
- */
+/** The kernel saw a close during a reconnect cycle: that attempt failed. */
 export const handleReconnectFailure = (): void => {
   if (!isReconnecting) { return; }
 
-  // If a reconnect is already scheduled (timeout pending), don't double-schedule
   if (reconnectTimeoutId !== null) { return; }
 
   setIsConnecting(false);
   scheduleReconnectAttempt();
 };
 
-const handleInactivityTimeout = async (): Promise<void> => {
-  // Save credentials before disconnect (encrypted)
-  await saveSaslCredentialsForReconnect();
+const handleInactivityTimeout = (): void => {
+  stopConnectionTimers();
 
-  // Stop pinging a connection we're tearing down (restarted on the next 001).
-  stopKeepalive();
-
-  // Disconnect silently (disconnectDirect removes event handlers so no
-  // stale 'close' event reaches the kernel during reconnection)
+  // Silently: no stale 'close' reaches the kernel mid-reconnect
   disconnectDirect();
+  // A gateway session is resumed with its per-connection state, or reconnectAs ends it
+  if (!hasGatewaySession()) {
+    endIrcSession();
+  }
   setIsConnecting(false);
   setIsConnected(false);
   clearAllTyping();
@@ -153,13 +158,39 @@ const handleInactivityTimeout = async (): Promise<void> => {
   scheduleReconnectAttempt();
 };
 
+// Set when the server says it is closing the link (QUIT, kill, ban): that close is not a loss to recover from
+let isServerClosing = false;
+
+export const expectServerClose = (): void => {
+  isServerClosing = true;
+};
+
+/** Neither the keepalive nor the watchdog has anything to watch once the connection closed. */
+export const stopConnectionTimers = (): void => {
+  clearInactivityTimeout();
+  stopKeepalive();
+};
+
+/** The transport closed by itself: reconnects unless the server closed the link. */
+export const reconnectUnlessServerClosed = (): void => {
+  const wasClosedByServer = isServerClosing;
+  isServerClosing = false;
+  // The wizard owns its connection attempts; offline, the `online` event brings the connection back
+  if (wasClosedByServer || !getIsWizardCompleted() || isBrowserOffline()) {
+    return;
+  }
+
+  isReconnecting = true;
+  scheduleReconnectAttempt();
+};
+
+const isBrowserOffline = (): boolean => typeof navigator !== 'undefined' && !navigator.onLine;
+
 const resetInactivityTimeout = (): void => {
   if (inactivityTimeoutId !== null) {
     clearTimeout(inactivityTimeoutId);
   }
-  inactivityTimeoutId = setTimeout(() => {
-    void handleInactivityTimeout();
-  }, INACTIVITY_TIMEOUT_MS);
+  inactivityTimeoutId = setTimeout(handleInactivityTimeout, INACTIVITY_TIMEOUT_MS);
 };
 
 const clearInactivityTimeout = (): void => {
@@ -169,7 +200,6 @@ const clearInactivityTimeout = (): void => {
   }
 };
 
-// Event handler management
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const triggerEvent = (eventName: string, data: any) => {
   const handlers = eventHandlers[eventName] || [];
@@ -203,59 +233,71 @@ export const isWebSocketConnecting = (): boolean => {
   return isDirectConnecting();
 };
 
+/** The user leaves the network: the connection ends and its credentials are forgotten. */
 export const ircDisconnect = (): void => {
-  // Clear inactivity timeout and cancel any pending reconnection
-  clearInactivityTimeout();
-  stopKeepalive();
-  cancelReconnect();
-
-  // Reset IRCv3 state
-  resetCapabilityState();
-  resetSaslState();
-  clearSaslCredentials();
-  resetSTSSessionState();
-
-  // Disconnect direct WebSocket (server/backend handles QUIT)
-  disconnectDirect();
+  endIrcConnection();
+  forgetSessionCredentials();
 };
 
-export const ircConnect = (currentServer: Server, nick: string): void => {
+/** Ends the IRC connection but keeps the session's credentials, for the TLS connection that replaces it (STS). */
+export const endIrcConnection = (): void => {
+  stopConnectionTimers();
+  cancelReconnect();
+  cancelSTSUpgrade();
+  resetSTSSessionState();
+
+  // Without QUIT the gateway would keep the session waiting for this page to resume it
+  if (hasGatewaySession() && isDirectConnected()) {
+    ircSendRawMessage(`QUIT :${defaultQuitMessage}`);
+  }
+  forgetGatewaySession();
+
+  disconnectDirect();
+  endIrcSession();
+};
+
+/** `resumeGatewaySession` reattaches to the IRC connection the gateway kept for this page, if it still has it. */
+export const ircConnect = (currentServer: Server, nick: string, { resumeGatewaySession = false } = {}): void => {
   const singleServer = parseServer(currentServer);
-  if (singleServer == null || singleServer?.host === undefined || singleServer?.host === '') {
+  if (singleServer == null || singleServer.host === undefined || singleServer.host === '') {
     throw new Error('Unable to connect to IRC network - server host is empty');
   }
+  isServerClosing = false;
 
-  // The kernel builds the registration burst (NICK/USER) from the store at
-  // 'connect' time, so make sure the requested nick is the current nick before
-  // the transport comes up. Callers (wizard) already do this; doing it here too
-  // keeps ircConnect self-contained.
+  // The kernel reads NICK/USER from the store at connect time
   setNick(nick);
 
   const host = singleServer.host;
   const useTLS = singleServer.tls ?? false;
 
-  // Check if this is a direct WebSocket connection (e.g., Ergo Chat)
+  setDirectEventCallback(triggerEvent);
+
+  // e.g. Ergo
   if (currentServer.connectionType === 'websocket') {
-    setDirectEventCallback(triggerEvent);
     setDirectEncryption(false); // No encryption for direct WebSocket to IRC servers
     setCurrentConnectionInfo(host, useTLS);
     initDirectWebSocket(currentServer);
     return;
   }
 
-  // Gateway mode: use direct IRC protocol with gateway proxy
   if (isGatewayMode()) {
-    setDirectEventCallback(triggerEvent);
     setDirectEncryption(false); // No encryption for gateway mode
-    setCurrentConnectionInfo(host, useTLS);
 
-    // Construct gateway WebSocket URL with query parameters
+    const { target, query } = beginGatewayConnection(resumeGatewaySession, {
+      host,
+      port: singleServer.port,
+      tls: useTLS,
+      encoding: currentServer.encoding ?? 'utf8',
+    });
+    setCurrentConnectionInfo(target.host, target.tls);
+
     const protocol = globalThis.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const params = new URLSearchParams({
-      host: singleServer.host,
-      port: String(singleServer.port),
-      tls: String(useTLS),
-      encoding: currentServer?.encoding ?? 'utf8',
+      host: target.host,
+      port: String(target.port),
+      tls: String(target.tls),
+      encoding: target.encoding,
+      ...query,
     });
     const gatewayWebSocketUrl = `${protocol}//${gatewayHost}:${gatewayPort}${gatewayPath}?${params.toString()}`;
 
@@ -269,10 +311,6 @@ export const ircConnect = (currentServer: Server, nick: string): void => {
     return;
   }
 
-  // Local backend mode: use direct IRC protocol with encryption
-  setDirectEventCallback(triggerEvent);
-
-  // Check for existing STS policy (only if not already using TLS)
   let effectiveTLS = useTLS;
   let effectivePort = singleServer.port;
   if (!useTLS && hasValidSTSPolicy(host)) {
@@ -280,13 +318,11 @@ export const ircConnect = (currentServer: Server, nick: string): void => {
     if (policy) {
       effectiveTLS = true;
       effectivePort = policy.port;
-      setCurrentConnectionInfo(host, true);
     }
   }
 
   setCurrentConnectionInfo(host, effectiveTLS);
 
-  // Initialize encryption for local backend
   if (encryptionKey) {
     initEncryption(encryptionKey).then(() => {
       setDirectEncryption(true);
@@ -303,7 +339,7 @@ export const ircConnect = (currentServer: Server, nick: string): void => {
       host,
       port: String(effectivePort),
       tls: String(effectiveTLS),
-      encoding: currentServer?.encoding ?? 'utf8',
+      encoding: currentServer.encoding ?? 'utf8',
     });
     const backendWebSocketUrl = `ws://${localBackendHost}:${localBackendPort}/${localBackendPath}?${params.toString()}`;
 
@@ -317,59 +353,31 @@ export const ircConnect = (currentServer: Server, nick: string): void => {
   }
 };
 
-/**
- * Connect to IRC server with TLS enabled.
- * Used for STS upgrades and when connecting to servers with known STS policies.
- */
-export const ircConnectWithTLS = (currentServer: Server, nick: string, port?: number): void => {
-  const singleServer = parseServer(currentServer);
-  if (singleServer == null || singleServer?.host === undefined || singleServer?.host === '') {
+const withTLS = (currentServer: Server, port: number): Server => {
+  const host = parseServer(currentServer)?.host;
+  if (host === undefined || host === '') {
     throw new Error('Unable to connect to IRC network - server host is empty');
   }
-
-  const tlsServer: Server = {
-    ...currentServer,
-    tls: true,
-  };
-
-  if (port !== undefined) {
-    tlsServer.servers = [`${singleServer.host}:${port}`];
-  }
-
-  ircConnect(tlsServer, nick);
+  return { ...currentServer, tls: true, servers: [formatHostPort(host, port)] };
 };
 
-/**
- * Store credentials for SASL authentication during CAP negotiation.
- */
-export const ircSetSaslCredentials = (account: string, password: string): void => {
-  setSaslCredentials(account, password);
-};
-
-/**
- * Send password to authenticate with NickServ (fallback when SASL is not available).
- * Also stores credentials for potential reconnection.
- */
+/** NickServ fallback when SASL isn't available. */
 export const ircSendPassword = (password: string): void => {
-  // Store credentials for potential reconnect (use current nick as account)
   const account = getCurrentNick();
   if (account) {
     setSaslCredentials(account, password);
   }
-  ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${password}`);
+  markIdentifySent();
+  ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${password}`));
 };
 
-/**
- * Authenticate using either SASL (if available) or NickServ fallback.
- * Also stores credentials for potential reconnection.
- */
 export const ircAuthenticate = (account: string, password: string): void => {
-  // Store credentials for potential reconnect
   setSaslCredentials(account, password);
   if (isCapabilityEnabled('sasl')) {
     if (import.meta.env.DEV) { console.warn('SASL enabled but authentication requested post-connect, falling back to NickServ'); }
   }
-  ircSendRawMessage(`PRIVMSG NickServ :IDENTIFY ${account} ${password}`);
+  markIdentifySent();
+  ircSendRawMessage(serviceMessage('NickServ', `IDENTIFY ${account} ${password}`));
 };
 
 export const ircSendList = (): void => {
@@ -404,115 +412,129 @@ export const ircRequestMetadataList = (nick: string): void => {
   ircSendRawMessage(`METADATA ${nick} LIST`);
 };
 
-/**
- * Request chat history for a target (channel or user)
- * https://ircv3.net/specs/extensions/chathistory
- */
+// https://ircv3.net/specs/extensions/chathistory
+export type ChatHistoryReference = { timestamp: string } | { msgid: string };
+
+/** Without a reference, LATEST asks for the newest messages; the others need one */
 export const ircRequestChatHistory = (
   target: string,
-  subcommand: 'LATEST' | 'BEFORE' | 'AFTER' | 'AROUND' = 'LATEST',
-  timestamp?: string,
-  limit = 50,
+  subcommand: 'LATEST' | 'BEFORE' | 'AFTER' | 'AROUND',
+  reference: ChatHistoryReference | undefined,
+  limit: number,
 ): void => {
-  if (subcommand === 'LATEST') {
-    ircSendRawMessage(`CHATHISTORY LATEST ${target} * ${limit}`);
-  } else if (timestamp) {
-    ircSendRawMessage(`CHATHISTORY ${subcommand} ${target} timestamp=${timestamp} ${limit}`);
+  if (reference === undefined && subcommand !== 'LATEST') {
+    return;
   }
+  const bound = reference === undefined ? '*' : 'msgid' in reference ? `msgid=${reference.msgid}` : `timestamp=${reference.timestamp}`;
+  ircSendRawMessage(`CHATHISTORY ${subcommand} ${target} ${bound} ${limit}`);
 };
 
-/**
- * Request chat history between two timestamps
- */
-export const ircRequestChatHistoryBetween = (
-  target: string,
-  startTime: string,
-  endTime: string,
-  limit = 50,
-): void => {
-  ircSendRawMessage(`CHATHISTORY BETWEEN ${target} timestamp=${startTime} timestamp=${endTime} ${limit}`);
-};
-
-/**
- * Request available chat history targets
- */
-export const ircRequestChatHistoryTargets = (timestamp?: string, limit = 50): void => {
-  if (timestamp) {
-    ircSendRawMessage(`CHATHISTORY TARGETS timestamp=${timestamp} ${limit}`);
-  } else {
-    ircSendRawMessage(`CHATHISTORY TARGETS * ${limit}`);
-  }
-};
-
-/**
- * Add nicks to the MONITOR list
- * https://ircv3.net/specs/extensions/monitor.html
- */
+// https://ircv3.net/specs/extensions/monitor.html
 export const ircMonitorAdd = (nicks: string[]): void => {
   if (nicks.length === 0) { return; }
   ircSendRawMessage(`MONITOR + ${nicks.join(',')}`);
 };
 
-/**
- * Remove nicks from the MONITOR list
- */
 export const ircMonitorRemove = (nicks: string[]): void => {
   if (nicks.length === 0) { return; }
   ircSendRawMessage(`MONITOR - ${nicks.join(',')}`);
 };
 
-/**
- * Clear the entire MONITOR list
- */
-export const ircMonitorClear = (): void => {
-  ircSendRawMessage('MONITOR C');
-};
-
-/**
- * Request the current MONITOR list
- */
-export const ircMonitorList = (): void => {
-  ircSendRawMessage('MONITOR L');
-};
-
-/**
- * Request status of all monitored nicks
- */
-export const ircMonitorStatus = (): void => {
-  ircSendRawMessage('MONITOR S');
-};
-
-/**
- * Add nicks to the WATCH list (pre-IRCv3 fallback for servers without MONITOR)
- */
+/** Pre-IRCv3 fallback for servers without MONITOR. */
 export const ircWatchAdd = (nicks: string[]): void => {
   if (nicks.length === 0) { return; }
   ircSendRawMessage(`WATCH ${nicks.map((nick) => `+${nick}`).join(' ')}`);
 };
 
-/**
- * Remove nicks from the WATCH list
- */
 export const ircWatchRemove = (nicks: string[]): void => {
   if (nicks.length === 0) { return; }
   ircSendRawMessage(`WATCH ${nicks.map((nick) => `-${nick}`).join(' ')}`);
 };
 
-// IRC protocol max message length: 512 bytes including \r\n
-const MAX_IRC_MESSAGE_LENGTH = 510;
+// 512 incl. \r\n unless ISUPPORT LINELEN says otherwise. E2EE chunking derives from the same value, or chunks would be truncated
+const DEFAULT_MAX_IRC_MESSAGE_LENGTH = 510;
+
+export const getMaxIrcMessageLength = (): number => getLineLenLimit() || DEFAULT_MAX_IRC_MESSAGE_LENGTH;
 
 export const ircSendRawMessage = (data: string): void => {
   if (data.length === 0) {
     return;
   }
-  sendDirectRaw(data.length > MAX_IRC_MESSAGE_LENGTH ? data.slice(0, MAX_IRC_MESSAGE_LENGTH) : data);
+  // Tags have their own budget (message-tags); the line length limit applies to the rest
+  const tagsLength = data.startsWith('@') ? data.indexOf(' ') + 1 : 0;
+  const maxLength = tagsLength + getMaxIrcMessageLength();
+  if (data.length > maxLength) {
+    // Silent truncation hid data loss before; callers that can't be truncated must split up front
+    console.warn(`IRC message exceeds ${maxLength} chars and will be truncated:`, `${data.slice(0, 80)}…`);
+    sendDirectRaw(data.slice(0, maxLength));
+    return;
+  }
+  sendDirectRaw(data);
 };
 
 /**
- * Reconnect to IRC server preserving SASL credentials.
- * Used for automatic reconnection after inactivity timeout.
+ * Sends a command whose replies belong to `request`: with labeled-response the server tags them with its label.
+ * Returns whether it was labeled; without the capability the replies can't be told apart.
  */
-export const ircReconnect = async (): Promise<boolean> => {
+export const ircSendCommand = (data: string, request: LabeledRequest): boolean => {
+  // A command like /cycle is several IRC lines, and a WebSocket message carries one: each goes on its own
+  if (data.includes('\n')) {
+    return data.split('\n').filter((line) => line !== '').map((line) => ircSendCommand(line, request)).every(Boolean);
+  }
+  if (request.window !== undefined) {
+    noteServiceRequest(data, request.window);
+  }
+  if (data.length === 0 || !isCapabilityEnabled('labeled-response') || !isCapabilityEnabled('batch')) {
+    ircSendRawMessage(data);
+    return false;
+  }
+
+  const label = createLabel(request);
+  ircSendRawMessage(data.startsWith('@') ? `@label=${label};${data.slice(1)}` : `@label=${label} ${data}`);
+  return true;
+};
+
+/** A command the user issued from the window they are looking at; its replies go back there. */
+export const ircSendUserCommand = (data: string): boolean => ircSendCommand(data, { window: getCurrentChannelName() });
+
+let reconnectInFlight: Promise<boolean> | null = null;
+
+/**
+ * Preserves SASL credentials. Single-flight: overlapping calls (double click, watchdog racing network-back)
+ * join the running one. `isConnecting` is raised before the first await so Connect buttons stay disabled.
+ */
+export const ircReconnect = (options: { announce?: boolean } = {}): Promise<boolean> =>
+  joinReconnect(() => runReconnect(options));
+
+/**
+ * STS: replaces the plaintext connection with a TLS one on `port`. Shares ircReconnect's single flight,
+ * so a reconnect started meanwhile (network-back, Connect click) is joined instead of racing it for the transport.
+ */
+export const scheduleSTSUpgrade = (port: number, onFailed: () => void): void => {
+  cancelSTSUpgrade();
+  stsUpgradeTimeoutId = setTimeout(() => {
+    stsUpgradeTimeoutId = null;
+    joinReconnect(() => runReconnect({ announce: false, stsPort: port }))
+      .then((started) => {
+        if (!started) {
+          onFailed();
+        }
+      })
+      .catch(onFailed);
+  }, STS_UPGRADE_DELAY_MS);
+};
+
+const joinReconnect = (start: () => Promise<boolean>): Promise<boolean> => {
+  if (reconnectInFlight !== null) {
+    return reconnectInFlight;
+  }
+  reconnectInFlight = start().finally(() => {
+    reconnectInFlight = null;
+  });
+  return reconnectInFlight;
+};
+
+const runReconnect = async ({ announce = true, stsPort }: { announce?: boolean; stsPort?: number }): Promise<boolean> => {
   const server = getServer();
   const nick = getCurrentNick();
 
@@ -520,50 +542,156 @@ export const ircReconnect = async (): Promise<boolean> => {
     return false;
   }
 
-  // Reset state without clearing saved credentials
+  // This attempt replaces a retry still waiting; if it fails, the close schedules the next one
+  cancelScheduledAttempt();
+  setIsConnecting(true);
+  try {
+    await reconnectAs(stsPort === undefined ? server : withTLS(server, stsPort), nick, announce);
+  } catch (err) {
+    setIsConnecting(false);
+    throw err;
+  }
+  return true;
+};
+
+const reconnectAs = async (server: Server, nick: string, announce: boolean): Promise<void> => {
+  if (announce) {
+    setAddMessageToAllChannels({
+      id: uuidv4(),
+      message: i18next.t('kernel.reconnecting'),
+      time: new Date().toISOString(),
+      category: MessageCategory.info,
+      color: MessageColor.info,
+    });
+  }
+
   clearInactivityTimeout();
   stopKeepalive();
-  resetCapabilityState();
-  resetSaslState();
-  // Note: clearSaslCredentials() NOT called - credentials restored below
-  resetSTSSessionState();
-  clearAllBatches();
-  clearPendingLabels();
   disconnectDirect();
 
-  // Restore saved credentials for SASL re-authentication (decrypted)
+  // Needed even when resuming: if the gateway no longer has the session, this connection registers anew
+  await restoreCredentials(nick);
+
+  // Everything negotiated stays valid while the gateway keeps the IRC connection
+  if (isGatewayMode() && hasGatewaySession()) {
+    ircConnect(server, nick, { resumeGatewaySession: true });
+    return;
+  }
+
+  endIrcSession();
+  ircConnect(server, nick);
+};
+
+const restoreCredentials = async (nick: string): Promise<void> => {
   const restored = await restoreSaslCredentials();
 
-  // If no in-memory credentials were restored, try loading from persistent storage
+  const bouncer = getServer()?.bouncer;
+  if (!restored && bouncer !== undefined) {
+    try {
+      setSaslCredentials(bouncer.account, await decryptPersistent(bouncer.encryptedPassword));
+    } catch {
+      // Continue without credentials: the bouncer then refuses to bind a network
+    }
+    return;
+  }
+
+  // Fall back to persistent storage
   if (!restored) {
     const encryptedPassword = getEncryptedPassword();
     const passwordNick = getPasswordNick();
-    if (encryptedPassword && passwordNick === nick) {
+    if (encryptedPassword && passwordNick !== undefined && isSameName(passwordNick, nick)) {
       try {
         const password = await decryptPersistent(encryptedPassword);
         setSaslCredentials(nick, password);
       } catch {
-        // Decryption failed - continue without credentials
+        // Continue without credentials
       }
     }
   }
-
-  // Reconnect
-  setIsConnecting(true);
-  ircConnect(server, nick);
-  return true;
 };
 
-/**
- * Auto-authenticate using saved persistent password.
- * Used when the wizard is already completed and NickServ requests a password.
- */
+// On `online`/tab-visible: mobile freezes the watchdog's timers in the background, so it can't be relied on
+export const handleNetworkMaybeBack = (): void => {
+  // The wizard owns its connection attempts: a saved server must not start one behind the step being shown
+  if (!getIsWizardCompleted() || getServer() === undefined || getCurrentNick() === '') {
+    return;
+  }
+
+  // Also guards back-to-back `online` + `visibilitychange`: isReconnecting is set synchronously below
+  if (isReconnecting || isDirectConnecting()) {
+    return;
+  }
+
+  // Possibly half-open after a network handoff: a PONG proves it, silence lets the watchdog time out
+  if (isDirectConnected()) {
+    ircSendRawMessage(`PING :${Date.now()}`);
+    return;
+  }
+
+  resetInactivityReconnectRetries();
+  isReconnecting = true;
+  setIsConnecting(true);
+  void ircReconnect()
+    .then((started) => {
+      if (!started) {
+        isReconnecting = false;
+        setIsConnecting(false);
+      }
+    })
+    .catch(() => {
+      isReconnecting = false;
+      setIsConnecting(false);
+    });
+};
+
+let reachabilityListenersBound = false;
+
+const onNetworkOnline = (): void => {
+  handleNetworkMaybeBack();
+};
+
+const onVisibilityChange = (): void => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    handleNetworkMaybeBack();
+  }
+};
+
+export const startReachabilityWatch = (): void => {
+  if (reachabilityListenersBound || typeof window === 'undefined') {
+    return;
+  }
+  reachabilityListenersBound = true;
+  window.addEventListener('online', onNetworkOnline);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+};
+
+export const stopReachabilityWatch = (): void => {
+  if (!reachabilityListenersBound) {
+    return;
+  }
+  reachabilityListenersBound = false;
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('online', onNetworkOnline);
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  }
+};
+
+/** With the saved password, when NickServ asks after the wizard is done. */
 export const ircAutoAuthenticate = async (): Promise<boolean> => {
   const nick = getCurrentNick();
   const encryptedPassword = getEncryptedPassword();
   const passwordNick = getPasswordNick();
 
-  if (!encryptedPassword || passwordNick !== nick) {
+  // Already identified, or on the way: a second IDENTIFY only earns "you are already identified"
+  if (getSaslState() === 'success' || isIdentifySent()) {
+    return false;
+  }
+
+  if (!encryptedPassword || passwordNick === undefined || !isSameName(passwordNick, nick)) {
     return false;
   }
 
@@ -576,5 +704,4 @@ export const ircAutoAuthenticate = async (): Promise<boolean> => {
   }
 };
 
-// Re-export for backward compatibility with tests and other modules
-export { resetInactivityTimeout, clearInactivityTimeout, startKeepalive, stopKeepalive, clearSavedCredentials, cancelReconnect };
+export { resetInactivityTimeout, clearInactivityTimeout, startKeepalive, stopKeepalive };

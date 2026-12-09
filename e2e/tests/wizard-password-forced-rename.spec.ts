@@ -1,0 +1,85 @@
+import { test, expect, type Page } from '@playwright/test';
+import { fillNickStep, fillServerStepAndConnect, projectTag, readEncryptedPassword, skipBouncerAccount, testServerAddress, triggerPasswordRequired } from '../helpers';
+
+const NICKSERV_PASSWORD = 'CorrectHorseBattery42';
+
+/** Read the live (not-yet-persisted) current nick straight from the running app's store. */
+const readCurrentNick = (page: Page): Promise<string> =>
+  page.evaluate(async () => {
+    // @ts-expect-error - resolved by Vite's dev server at runtime in the browser page;
+    // e2e/ isn't part of the tsc project (tsconfig.json only includes "src"), and there
+    // is no real module for tsc to resolve here regardless.
+    const settings = await import('/src/features/settings/store/settings.ts');
+    return settings.getCurrentNick();
+  });
+
+test.describe('Wizard password survives a server-forced nick change', () => {
+  test('reconnecting after a forced rename + disconnect still finds the saved password', async ({ page }, testInfo) => {
+    test.setTimeout(90_000);
+    const tag = projectTag(testInfo);
+    const nick = `pw-forced-rename-tester-${tag}`;
+    const forcedNick = `Unidentified-pwtest-${tag}`;
+
+    // --- First connection: get flagged as password-protected, enter + save
+    // the password (with "remember" on), finish the wizard. ---
+    await page.goto('/');
+
+    await fillNickStep(page, nick);
+    await fillServerStepAndConnect(page);
+
+    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await triggerPasswordRequired(page);
+
+    await expect(page.getByText('The selected nickname is password protected')).toBeVisible({ timeout: 10_000 });
+
+    await page.getByLabel('Password', { exact: true }).fill(NICKSERV_PASSWORD);
+    await page.getByRole('switch', { name: 'Remember password' }).click();
+    await expect(page.getByRole('switch', { name: 'Remember password' })).toBeChecked();
+    await page.getByRole('button', { name: 'Next' }).click();
+
+    // Skip channel selection to finish the wizard.
+    await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Skip' }).click();
+    await expect(page.locator('#message-input')).toBeVisible({ timeout: 10_000 });
+
+    // The password is encrypted asynchronously (WebCrypto) and only then written
+    // to localStorage — wait for it to actually land before moving on, otherwise
+    // disconnecting too quickly races the save and makes this test flaky.
+    await expect.poll(() => readEncryptedPassword(page), { timeout: 10_000 }).toBeTruthy();
+
+    // --- Simulate the server force-renaming us mid-session, e.g. a NickServ
+    // identify-timeout enforcement (":oldnick NICK :newnick", handled identically
+    // to a self-issued /nick by kernel.ts's onNick — see commands.spec.ts). ---
+    const messageInput = page.locator('#message-input');
+    await messageInput.fill(`/nick ${forcedNick}`);
+    await messageInput.press('Enter');
+    await expect.poll(() => readCurrentNick(page), { timeout: 10_000 }).toBe(forcedNick);
+
+    // --- Disconnect. The wizard's nick field must NOT come back pre-filled with
+    // the forced nick — that was the bug: it silently prevented the saved
+    // password from ever being matched again. ---
+    await page.locator('[data-avatar-button]').click();
+    await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+
+    await expect(page.getByLabel('Enter your nickname')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByLabel('Enter your nickname')).toHaveValue('');
+
+    // --- Reconnect with the original nick. The server step should already be
+    // pre-filled from the persisted server settings. ---
+    await fillNickStep(page, nick);
+
+    await expect(page.getByLabel('Server address')).toHaveValue(testServerAddress().host);
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await triggerPasswordRequired(page);
+
+    // The saved password must be found (nick matches) and pre-filled — no
+    // "time to enter the password has expired" fallback, and no empty field.
+    await expect(page.getByText('The selected nickname is password protected')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/required time to enter the password has expired/)).not.toBeVisible();
+    await expect(page.getByLabel('Password', { exact: true })).toHaveValue(NICKSERV_PASSWORD, { timeout: 10_000 });
+    await expect(page.getByRole('switch', { name: 'Remember password' })).toBeChecked();
+  });
+});

@@ -6,15 +6,18 @@ import { Input } from '@shared/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import type { ChannelList } from '@shared/types';
 import { hasIrcFormatting, stripIrcFormatting, parseIrcFormatting, renderFormattedSegments } from '@shared/lib/ircFormatting';
+import { useThemeBackgroundStore } from '@features/themes/themeBackground';
 
-function renderTopic(topic: string): React.ReactNode {
+function renderTopic(topic: string, backgroundLuminance: number): React.ReactNode {
   if (!hasIrcFormatting(topic)) { return topic; }
-  return renderFormattedSegments(parseIrcFormatting(topic));
+  return renderFormattedSegments(parseIrcFormatting(topic), undefined, backgroundLuminance);
 }
 
 interface ChannelListTableProps {
   channelList: ChannelList[];
   isLoading: boolean;
+  /** The server's reason for sending no list, shown in place of the empty list */
+  refusal?: string;
   selectedChannels: string[];
   onSelectionChange: (channels: string[]) => void;
   excludeChannels?: string[];
@@ -32,6 +35,7 @@ interface ChannelListTableProps {
 const ChannelListTable = ({
   channelList,
   isLoading,
+  refusal,
   selectedChannels,
   onSelectionChange,
   excludeChannels = [],
@@ -40,9 +44,10 @@ const ChannelListTable = ({
 }: ChannelListTableProps) => {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
+  const backgroundLuminance = useThemeBackgroundStore((s) => s.luminance);
 
   const labels = {
-    searchPlaceholder: translations?.searchPlaceholder ?? t('channelListDialog.search.placeholder') ?? 'Search...',
+    searchPlaceholder: translations?.searchPlaceholder ?? t('channelListDialog.search.placeholder'),
     loading: translations?.loading ?? t('channelListDialog.loading'),
     noResults: translations?.noResults ?? t('channelListDialog.noResults'),
     columnName: translations?.columnName ?? t('channelListDialog.column.name'),
@@ -58,13 +63,13 @@ const ChannelListTable = ({
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
       return availableChannelList.filter(
-        (channel) => channel.name.toLowerCase().includes(query) || stripIrcFormatting(channel.topic ?? '').toLowerCase().includes(query)
+        (channel) => channel.name.toLowerCase().includes(query) || stripIrcFormatting(channel.topic).toLowerCase().includes(query)
       );
     }
 
     // Hide single-user channels when the list is large
     if (availableChannelList.length > 500) {
-      return availableChannelList.filter((channel) => (channel.users ?? 0) >= 2);
+      return availableChannelList.filter((channel) => channel.users >= 2);
     }
 
     return availableChannelList;
@@ -106,7 +111,7 @@ const ChannelListTable = ({
           </div>
         ) : filteredChannelList.length === 0 ? (
           <div className="flex items-center justify-center h-full">
-            <p>{labels.noResults}</p>
+            <p>{refusal ?? labels.noResults}</p>
           </div>
         ) : (
           <Table className="table-fixed w-full">
@@ -134,7 +139,7 @@ const ChannelListTable = ({
                 >
                   <TableCell className="font-medium truncate">{channel.name}</TableCell>
                   <TableCell>{channel.users}</TableCell>
-                  <TableCell className="hidden sm:table-cell truncate">{renderTopic(channel.topic)}</TableCell>
+                  <TableCell className="hidden sm:table-cell truncate">{renderTopic(channel.topic, backgroundLuminance)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

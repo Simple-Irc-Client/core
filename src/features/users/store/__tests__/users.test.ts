@@ -1,4 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import * as caseMappingFile from '@shared/lib/caseMapping';
+import { DEFAULT_CASE_MAPPING, foldName, namesEqual } from '@shared/lib/caseMapping';
 import {
   useUsersStore,
   setAddUser as setAddUserExport,
@@ -13,17 +15,23 @@ import {
   setUserHost as setUserHostExport,
   setUserRealname as setUserRealnameExport,
   setQuitUser as setQuitUserExport,
+  setNamesUsers as setNamesUsersExport,
+  setRemoveUser as setRemoveUserExport,
+  setRenameUser as setRenameUserExport,
+  setWhoUsers,
+  flushCurrentUsers,
   setUsersClearAll,
   getUserChannels,
   getUser,
   getHasUser,
   getUsersFromChannelSortedByMode,
-  getUsersFromChannelSortedByAZ,
   getCurrentUserChannelModes,
   pendingMetadata,
 } from '../users';
+import { type WhoUser } from '../users';
 import { type User, type UserChannel, type ChannelExtended, ChannelCategory, MessageCategory } from '@shared/types';
 import { getChannel, setAddMessage } from '@features/channels/store/channels';
+import { getCurrentChannelName, isSameName as isSameNameMock } from '@features/settings/store/settings';
 
 const createUser = (nick: string, channels: UserChannel[]): User => ({
   nick,
@@ -33,15 +41,28 @@ const createUser = (nick: string, channels: UserChannel[]): User => ({
   channels,
 });
 
+const entry = (nick: string, flags: string[] = [], maxPermission = -1) => ({
+  nick,
+  ident: 'ident',
+  hostname: 'hostname',
+  flags,
+  maxPermission,
+});
+
 vi.mock('@features/settings/store/settings', () => ({
   getCurrentChannelName: vi.fn(() => '#test'),
   getCurrentNick: vi.fn(() => 'TestUser'),
+  // Real folding: the store's channel/nick identity depends on it
+  getCaseMapping: vi.fn(() => DEFAULT_CASE_MAPPING),
+  isSameName: vi.fn((a: string, b: string) => namesEqual(a, b)),
 }));
+
+const { mockSetUpdateUsers } = vi.hoisted(() => ({ mockSetUpdateUsers: vi.fn() }));
 
 vi.mock('@features/chat/store/current', () => ({
   useCurrentStore: {
     getState: () => ({
-      setUpdateUsers: vi.fn(),
+      setUpdateUsers: mockSetUpdateUsers,
     }),
   },
 }));
@@ -141,6 +162,25 @@ describe('users store', () => {
       useUsersStore.getState().setRemoveUser('User1', '#channel1');
 
       expect(getUser('User1')).toBeUndefined();
+      expect(getUser('User2')).toBeDefined();
+    });
+
+    it('drops the whole channel roster when we leave it ourselves', () => {
+      useUsersStore.getState().setAddUser(createUser('TestUser', [
+        { name: '#channel1', flags: [], maxPermission: -1 },
+      ]));
+      useUsersStore.getState().setAddUser(createUser('User1', [
+        { name: '#channel1', flags: [], maxPermission: -1 },
+        { name: '#channel2', flags: [], maxPermission: -1 },
+      ]));
+      useUsersStore.getState().setAddUser(createUser('User2', [
+        { name: '#channel2', flags: [], maxPermission: -1 },
+      ]));
+
+      setRemoveUserExport('testuser', '#CHANNEL1');
+
+      expect(getUser('TestUser')).toBeUndefined();
+      expect(getUser('User1')?.channels.map((channel) => channel.name)).toEqual(['#channel2']);
       expect(getUser('User2')).toBeDefined();
     });
   });
@@ -360,7 +400,7 @@ describe('users store', () => {
       setUserAvatarExport('NewUser', 'https://avatar.png');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ avatar: 'https://avatar.png' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ avatar: 'https://avatar.png' });
     });
   });
 
@@ -391,7 +431,7 @@ describe('users store', () => {
       setUserColorExport('NewUser', '#ff0000');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ color: '#ff0000' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ color: '#ff0000' });
     });
   });
 
@@ -434,7 +474,7 @@ describe('users store', () => {
       setUserStatusExport('NewUser', 'Away');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ status: 'Away' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ status: 'Away' });
     });
   });
 
@@ -465,7 +505,7 @@ describe('users store', () => {
       setUserHomepageExport('NewUser', 'https://example.com');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ homepage: 'https://example.com' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ homepage: 'https://example.com' });
     });
   });
 
@@ -510,7 +550,7 @@ describe('users store', () => {
       setUserBotExport('NewUser', true);
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ bot: true });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ bot: true });
     });
   });
 
@@ -659,44 +699,6 @@ describe('users store', () => {
     });
   });
 
-  describe('getUsersFromChannelSortedByAZ', () => {
-    it('should return users sorted alphabetically', () => {
-      useUsersStore.getState().setAddUser(createUser('Zack', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-      useUsersStore.getState().setAddUser(createUser('Alice', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-      useUsersStore.getState().setAddUser(createUser('Bob', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-
-      const users = getUsersFromChannelSortedByAZ('#channel1');
-
-      expect(users[0]?.nick).toBe('Alice');
-      expect(users[1]?.nick).toBe('Bob');
-      expect(users[2]?.nick).toBe('Zack');
-    });
-
-    it('should be case insensitive', () => {
-      useUsersStore.getState().setAddUser(createUser('alice', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-      useUsersStore.getState().setAddUser(createUser('BOB', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-      useUsersStore.getState().setAddUser(createUser('Carol', [
-        { name: '#channel1', flags: [], maxPermission: -1 },
-      ]));
-
-      const users = getUsersFromChannelSortedByAZ('#channel1');
-
-      expect(users[0]?.nick).toBe('alice');
-      expect(users[1]?.nick).toBe('BOB');
-      expect(users[2]?.nick).toBe('Carol');
-    });
-  });
-
   describe('getCurrentUserChannelModes', () => {
     it('should return current user channel modes', () => {
       useUsersStore.getState().setAddUser(createUser('TestUser', [
@@ -836,7 +838,7 @@ describe('users store', () => {
       // METADATA avatar arrives before JOIN - buffered, not in store
       setUserAvatarExport('ProrokCodzienny', 'https://gravatar.com/avatar/abc.jpg');
       expect(getUser('ProrokCodzienny')).toBeUndefined();
-      expect(pendingMetadata.has('ProrokCodzienny')).toBe(true);
+      expect(pendingMetadata.has(foldName('ProrokCodzienny'))).toBe(true);
 
       // JOIN arrives - exported setAddUser applies buffered metadata
       setAddUserExport({
@@ -852,7 +854,7 @@ describe('users store', () => {
       expect(user?.ident).toBe('~ProrokCod');
       expect(user?.hostname).toBe('2BD8A2CC.22667CD.897C74C8.IP');
       expect(user?.channels).toEqual([{ name: '#Religie', flags: [], maxPermission: -1 }]);
-      expect(pendingMetadata.has('ProrokCodzienny')).toBe(false);
+      expect(pendingMetadata.has(foldName('ProrokCodzienny'))).toBe(false);
     });
 
     it('should preserve color when METADATA arrives before JOIN after QUIT', () => {
@@ -901,7 +903,7 @@ describe('users store', () => {
       expect(user?.ident).toBe('user');
       expect(user?.hostname).toBe('host.example.com');
       expect(user?.channels.length).toBe(1);
-      expect(pendingMetadata.has('NewUser')).toBe(false);
+      expect(pendingMetadata.has(foldName('NewUser'))).toBe(false);
     });
 
     it('should not leave buffered metadata if JOIN never comes', () => {
@@ -918,21 +920,21 @@ describe('users store', () => {
       setUserAccountExport('NewUser', 'account-name');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ account: 'account-name' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ account: 'account-name' });
     });
 
     it('should buffer away when user does not exist', () => {
       setUserAwayExport('NewUser', true, 'gone');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ away: true, awayReason: 'gone' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ away: true, awayReason: 'gone' });
     });
 
     it('should buffer host when user does not exist (CHGHOST before JOIN)', () => {
       setUserHostExport('NewUser', '~newident', 'new.host.com');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ ident: '~newident', hostname: 'new.host.com' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ ident: '~newident', hostname: 'new.host.com' });
     });
 
     it('should apply buffered host when user JOINs', () => {
@@ -949,14 +951,14 @@ describe('users store', () => {
       const user = getUser('NewUser');
       expect(user?.ident).toBe('~updated');
       expect(user?.hostname).toBe('updated.host');
-      expect(pendingMetadata.has('NewUser')).toBe(false);
+      expect(pendingMetadata.has(foldName('NewUser'))).toBe(false);
     });
 
     it('should buffer realname when user does not exist', () => {
       setUserRealnameExport('NewUser', 'Real Name');
 
       expect(getUser('NewUser')).toBeUndefined();
-      expect(pendingMetadata.get('NewUser')).toEqual({ realname: 'Real Name' });
+      expect(pendingMetadata.get(foldName('NewUser'))).toEqual({ realname: 'Real Name' });
     });
   });
 
@@ -1158,6 +1160,310 @@ describe('users store', () => {
       setQuitUserExport('Bob', { id: '1', message: 'Bob quit', nick: 'Bob', time: '', category: MessageCategory.info });
 
       expect(vi.mocked(setAddMessage)).toHaveBeenCalledWith(expect.objectContaining({ target: 'Bob', message: 'Bob quit' }));
+    });
+
+    describe('while the DM window is open', () => {
+      beforeEach(() => {
+        mockPrivChannel('Bob');
+        vi.mocked(getCurrentChannelName).mockReturnValue('Bob');
+      });
+
+      afterEach(() => {
+        vi.mocked(getCurrentChannelName).mockReturnValue('#test');
+      });
+
+      it('should refresh the participant list when the peer quits', async () => {
+        setQuitUserExport('Bob', { id: '1', message: 'Bob quit', nick: 'Bob', time: '', category: MessageCategory.info });
+        await Promise.resolve();
+
+        expect(mockSetUpdateUsers).toHaveBeenCalledTimes(1);
+      });
+
+      it('should refresh the participant list when we change our own nick', async () => {
+        setRenameUserExport('TestUser', 'TestUser2');
+        await Promise.resolve();
+
+        expect(mockSetUpdateUsers).toHaveBeenCalledTimes(1);
+      });
+
+      it('should stay quiet when an unrelated user changes nick', async () => {
+        setRenameUserExport('Alice', 'Alice2');
+        await Promise.resolve();
+
+        expect(mockSetUpdateUsers).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('visible user list sync', () => {
+    const joinCurrentChannel = (nick: string): void => {
+      setAddUserExport({ nick, ident: 'i', hostname: 'h', flags: [], channels: [{ name: '#test', flags: [], maxPermission: -1 }] });
+    };
+
+    it('should not recompute the list synchronously', () => {
+      joinCurrentChannel('Alice');
+
+      expect(mockSetUpdateUsers).not.toHaveBeenCalled();
+    });
+
+    it('should collapse a burst of roster events into one recompute', async () => {
+      for (let i = 0; i < 50; i++) {
+        joinCurrentChannel(`user${i}`);
+      }
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(mockSetUpdateUsers).mock.calls[0]?.[0]).toHaveLength(50);
+    });
+
+    it('should recompute again for a later burst', async () => {
+      joinCurrentChannel('Alice');
+      await Promise.resolve();
+      joinCurrentChannel('Bob');
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(mockSetUpdateUsers).mock.calls[1]?.[0]).toHaveLength(2);
+    });
+
+    it('should stay quiet when the burst touches another channel', async () => {
+      setAddUserExport({ nick: 'Alice', ident: 'i', hostname: 'h', flags: [], channels: [{ name: '#elsewhere', flags: [], maxPermission: -1 }] });
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).not.toHaveBeenCalled();
+    });
+
+    it('should settle a queued sync immediately on flush, without a second one', async () => {
+      joinCurrentChannel('Alice');
+      flushCurrentUsers();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledTimes(1);
+
+      await Promise.resolve();
+
+      // The queued microtask must not repeat the work the flush already did
+      expect(mockSetUpdateUsers).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('setNamesUsers', () => {
+    it('should add every nick of the roster in one update', () => {
+      setNamesUsersExport('#channel1', [entry('Alice'), entry('Bob', ['o'], 254)]);
+
+      const { users } = useUsersStore.getState();
+      expect(users.map((user) => user.nick)).toEqual(['Alice', 'Bob']);
+      expect(users[1]?.channels).toEqual([{ name: '#channel1', flags: ['o'], maxPermission: 254 }]);
+    });
+
+    it('should give a known user the new channel without duplicating them', () => {
+      useUsersStore.setState({ users: [createUser('Alice', [{ name: '#other', flags: [], maxPermission: -1 }])] });
+
+      setNamesUsersExport('#channel1', [entry('Alice', ['v'], 251)]);
+
+      const { users } = useUsersStore.getState();
+      expect(users).toHaveLength(1);
+      expect(users[0]?.channels).toEqual([
+        { name: '#other', flags: [], maxPermission: -1 },
+        { name: '#channel1', flags: ['v'], maxPermission: 251 },
+      ]);
+    });
+
+    it('should refresh the flags of a user already in the channel', () => {
+      useUsersStore.setState({ users: [createUser('Alice', [{ name: '#channel1', flags: [], maxPermission: -1 }])] });
+
+      setNamesUsersExport('#channel1', [entry('Alice', ['o'], 254)]);
+
+      expect(useUsersStore.getState().users[0]?.channels).toEqual([{ name: '#channel1', flags: ['o'], maxPermission: 254 }]);
+    });
+
+    it('should leave an existing user untouched when the roster carries no flags', () => {
+      useUsersStore.setState({ users: [createUser('Alice', [{ name: '#channel1', flags: ['o'], maxPermission: 254 }])] });
+
+      setNamesUsersExport('#channel1', [entry('Alice')]);
+
+      expect(useUsersStore.getState().users[0]?.channels).toEqual([{ name: '#channel1', flags: ['o'], maxPermission: 254 }]);
+    });
+
+    it('should match a known user under a different casing', () => {
+      useUsersStore.setState({ users: [createUser('Alice', [{ name: '#other', flags: [], maxPermission: -1 }])] });
+
+      setNamesUsersExport('#channel1', [entry('ALICE')]);
+
+      const { users } = useUsersStore.getState();
+      expect(users).toHaveLength(1);
+      expect(users[0]?.nick).toBe('Alice');
+    });
+
+    it('should apply metadata that arrived before the roster', () => {
+      pendingMetadata.set(foldName('Alice', DEFAULT_CASE_MAPPING), { avatar: 'https://example.com/a.png' });
+
+      setNamesUsersExport('#channel1', [entry('Alice')]);
+
+      expect(useUsersStore.getState().users[0]?.avatar).toBe('https://example.com/a.png');
+      expect(pendingMetadata.size).toBe(0);
+    });
+
+    it('should keep the same users array when the roster changes nothing', () => {
+      useUsersStore.setState({ users: [createUser('Alice', [{ name: '#channel1', flags: [], maxPermission: -1 }])] });
+      const before = useUsersStore.getState().users;
+
+      setNamesUsersExport('#channel1', [entry('Alice')]);
+
+      expect(useUsersStore.getState().users).toBe(before);
+    });
+
+    it('should ignore an empty roster', () => {
+      setNamesUsersExport('#channel1', []);
+
+      expect(useUsersStore.getState().users).toEqual([]);
+    });
+
+    it('should collapse a nick repeated within one roster', () => {
+      setNamesUsersExport('#channel1', [entry('Alice'), entry('alice', ['o'], 254)]);
+
+      const { users } = useUsersStore.getState();
+      expect(users).toHaveLength(1);
+      expect(users[0]?.channels).toEqual([{ name: '#channel1', flags: ['o'], maxPermission: 254 }]);
+    });
+  });
+
+  describe('a big channel', () => {
+    const ROSTER_SIZE = 2000;
+    // A lookup folds the nick it is given; a rebuilt index would fold every nick on the roster
+    const FOLDS_FOR_A_FEW_LOOKUPS = 20;
+
+    const joinBigChannel = (): void => {
+      setNamesUsersExport('#big', Array.from({ length: ROSTER_SIZE }, (_, index) => entry(`user${index}`)));
+      getHasUser('user0');
+    };
+
+    it('should update one user without comparing every nick on the roster', () => {
+      joinBigChannel();
+      const compare = vi.mocked(isSameNameMock);
+      compare.mockClear();
+
+      setUserAwayExport('user1500', true, 'lunch');
+
+      expect(getUser('user1500')?.away).toBe(true);
+      expect(compare.mock.calls.length).toBeLessThan(FOLDS_FOR_A_FEW_LOOKUPS);
+    });
+
+    it('should keep the nick index over updates that move no one', () => {
+      joinBigChannel();
+      const fold = vi.spyOn(caseMappingFile, 'foldName');
+
+      setUserHostExport('user1500', 'new-ident', 'new.host');
+      setUserAccountExport('user1500', 'account');
+      getHasUser('user7');
+
+      expect(fold.mock.calls.length).toBeLessThan(FOLDS_FOR_A_FEW_LOOKUPS);
+      expect(getUser('user1500')).toMatchObject({ ident: 'new-ident', hostname: 'new.host', account: 'account' });
+    });
+
+    it('should find a renamed user under the new nick, and no one under the old', () => {
+      joinBigChannel();
+
+      setRenameUserExport('user1500', 'renamed');
+
+      expect(getUser('renamed')?.channels).toEqual([{ name: '#big', flags: [], maxPermission: -1 }]);
+      expect(getUser('user1500')).toBeUndefined();
+    });
+
+    it('should drop the whole roster in one update when we leave', () => {
+      setNamesUsersExport('#big', [entry('TestUser'), ...Array.from({ length: ROSTER_SIZE }, (_, index) => entry(`user${index}`))]);
+      const updates = vi.fn();
+      const unsubscribe = useUsersStore.subscribe(updates);
+
+      setRemoveUserExport('TestUser', '#big');
+      unsubscribe();
+
+      expect(updates).toHaveBeenCalledOnce();
+      expect(useUsersStore.getState().users).toEqual([]);
+    });
+  });
+
+  describe('setWhoUsers', () => {
+    const whoUser = (nick: string, changes: Partial<WhoUser> = {}): WhoUser => ({
+      nick,
+      ident: '~ident',
+      hostname: 'host.example',
+      channel: '#chan',
+      flags: [],
+      maxPermission: -1,
+      realname: '',
+      isAway: false,
+      account: undefined,
+      ...changes,
+    });
+
+    it('should add someone not known yet, on the channel the WHO was for', () => {
+      setWhoUsers([whoUser('Alice', { flags: ['@'], maxPermission: 254, realname: 'Alice Example', isAway: true, account: 'alice' })]);
+
+      expect(getUser('alice')).toEqual({
+        nick: 'Alice',
+        ident: '~ident',
+        hostname: 'host.example',
+        flags: [],
+        channels: [{ name: '#chan', flags: ['@'], maxPermission: 254 }],
+        realname: 'Alice Example',
+        away: true,
+        account: 'alice',
+      });
+    });
+
+    it('should fill in what is known of someone already on the roster, keeping their channels', () => {
+      setNamesUsersExport('#other', [entry('Alice', ['o'], 254)]);
+
+      setWhoUsers([whoUser('alice', { ident: '~new', hostname: 'new.host', realname: 'Alice', isAway: true, account: null })]);
+
+      expect(getUser('Alice')).toMatchObject({
+        ident: '~new',
+        hostname: 'new.host',
+        realname: 'Alice',
+        away: true,
+        account: undefined,
+        channels: [{ name: '#other', flags: ['o'], maxPermission: 254 }],
+      });
+    });
+
+    it('should leave what a reply does not carry as it was', () => {
+      setNamesUsersExport('#chan', [entry('Alice')]);
+      setUserAwayExport('Alice', true, 'lunch');
+      setUserRealnameExport('Alice', 'Alice Example');
+      setUserAccountExport('Alice', 'alice');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')).toMatchObject({ away: true, awayReason: 'lunch', realname: 'Alice Example', account: 'alice' });
+    });
+
+    it('should apply metadata that came before the user was known', () => {
+      setUserAvatarExport('Alice', 'https://example.com/a.png');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')?.avatar).toBe('https://example.com/a.png');
+      expect(pendingMetadata.size).toBe(0);
+    });
+
+    it('should apply a whole channel in one update', () => {
+      const updates = vi.fn();
+      const unsubscribe = useUsersStore.subscribe(updates);
+
+      setWhoUsers(Array.from({ length: 500 }, (_, index) => whoUser(`user${index}`, { realname: 'User', isAway: index % 2 === 0 })));
+      unsubscribe();
+
+      expect(updates).toHaveBeenCalledOnce();
+      expect(useUsersStore.getState().users).toHaveLength(500);
+    });
+
+    it('should refresh the open channel\'s user list', async () => {
+      vi.mocked(getCurrentChannelName).mockReturnValue('#chan');
+
+      setWhoUsers([whoUser('Alice')]);
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledWith([expect.objectContaining({ nick: 'Alice' })]);
     });
   });
 });

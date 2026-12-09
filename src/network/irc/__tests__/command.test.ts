@@ -1,19 +1,24 @@
 /**
  * @vitest-environment node
  */
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
+import { STATUS_CHANNEL } from '@/config/config';
 import { parseMessageToCommand } from '../command';
+import * as channelsFile from '@features/channels/store/channels';
 import { useChannelsStore } from '@features/channels/store/channels';
+import { useIgnoreStore } from '@features/ignore/store/ignore';
 import { useSettingsStore } from '@features/settings/store/settings';
 import { ChannelCategory } from '@shared/types';
+import { getPingWindow } from '@features/ping/ping';
 
 describe('command tests', () => {
   beforeEach(() => {
-    useSettingsStore.setState({ channelTypes: ['#', '&'] });
+    useSettingsStore.setState({ channelTypes: ['#', '&'], networkName: undefined });
     useChannelsStore.setState({ openChannels: [], openChannelsShortList: [] });
   });
   it('test away command', () => {
-    expect(parseMessageToCommand('#channel', '/away message')).toStrictEqual('away message');
+    expect(parseMessageToCommand('#channel', '/away Taking a break')).toStrictEqual('AWAY :Taking a break');
+    expect(parseMessageToCommand('#channel', '/away')).toStrictEqual('AWAY');
   });
 
   it('test join command', () => {
@@ -22,8 +27,8 @@ describe('command tests', () => {
   });
 
   it('test quit command', () => {
-    expect(parseMessageToCommand('#channel', '/q reason1 reason2')).toStrictEqual('QUIT reason1 reason2');
-    expect(parseMessageToCommand('#channel', '/QUIT')).toStrictEqual('QUIT Simple Irc Client ( https://simpleircclient.com )');
+    expect(parseMessageToCommand('#channel', '/q reason1 reason2')).toStrictEqual('QUIT :reason1 reason2');
+    expect(parseMessageToCommand('#channel', '/QUIT')).toStrictEqual('QUIT :Simple Irc Client ( https://simpleircclient.com )');
   });
 
   it('test quote command', () => {
@@ -150,6 +155,13 @@ describe('command tests', () => {
     expect(parseMessageToCommand('#channel', '/ns')).toStrictEqual('PRIVMSG NickServ :HELP');
   });
 
+  it('sends services commands to the services server where the network refuses a bare service nick', () => {
+    useSettingsStore.setState({ networkName: 'DALnet' });
+
+    expect(parseMessageToCommand('#channel', '/ns identify password')).toStrictEqual('PRIVMSG NickServ@services.dal.net :identify password');
+    expect(parseMessageToCommand('#channel', '/cs')).toStrictEqual('PRIVMSG ChanServ@services.dal.net :HELP');
+  });
+
   it('test cs command', () => {
     expect(parseMessageToCommand('#channel', '/cs op #channel nick')).toStrictEqual('PRIVMSG ChanServ :op #channel nick');
     expect(parseMessageToCommand('#channel', '/cs')).toStrictEqual('PRIVMSG ChanServ :HELP');
@@ -193,6 +205,32 @@ describe('command tests', () => {
   it('test names command', () => {
     expect(parseMessageToCommand('#channel', '/names')).toStrictEqual('NAMES');
     expect(parseMessageToCommand('#channel', '/names #otherchannel')).toStrictEqual('NAMES #otherchannel');
+  });
+
+  describe('ping command', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('pings the server without a target, remembering the window it was asked from', () => {
+      vi.spyOn(Date, 'now').mockReturnValue(1767225600000);
+
+      expect(parseMessageToCommand('#channel', '/ping')).toStrictEqual('PING :1767225600000');
+      expect(getPingWindow('1767225600000')).toBe('#channel');
+    });
+
+    it('pings a user over CTCP', () => {
+      vi.spyOn(Date, 'now').mockReturnValue(1767225600001);
+
+      expect(parseMessageToCommand('#channel', '/ping alice')).toStrictEqual('PRIVMSG alice :\x01PING 1767225600001\x01');
+      expect(getPingWindow('1767225600001')).toBe('#channel');
+    });
+
+    it('is available in Status', () => {
+      vi.spyOn(Date, 'now').mockReturnValue(1767225600002);
+
+      expect(parseMessageToCommand(STATUS_CHANNEL, '/ping')).toStrictEqual('PING :1767225600002');
+    });
   });
 
   it('test knock command', () => {
@@ -243,5 +281,60 @@ describe('command tests', () => {
     expect(parseMessageToCommand('Status', '/op user1')).toStrictEqual('op user1');
     expect(parseMessageToCommand('Status', '/voice user1')).toStrictEqual('voice user1');
     expect(parseMessageToCommand('Status', '/kick user1')).toStrictEqual('kick user1');
+  });
+
+  describe('ignore commands', () => {
+    const spyOnPrinted = () => vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    const printed = (spy: ReturnType<typeof spyOnPrinted>): string[] => spy.mock.calls.map(([message]) => message.message);
+
+    beforeEach(() => {
+      useSettingsStore.setState({ server: { default: 0, encoding: 'utf8', network: 'TestNet', servers: ['irc.test:6667'] } });
+      useIgnoreStore.setState({ masksByNetwork: {} });
+    });
+
+    it('should ignore a nick locally, sending nothing', () => {
+      const setAddMessage = spyOnPrinted();
+
+      expect(parseMessageToCommand('#channel', '/ignore troll')).toBe('');
+
+      expect(useIgnoreStore.getState().masksByNetwork).toEqual({ TestNet: ['troll!*@*'] });
+      expect(setAddMessage).toHaveBeenCalledWith(expect.objectContaining({ target: '#channel' }));
+      expect(printed(setAddMessage)[0]).toContain('troll!*@*');
+    });
+
+    it('should list the ignored masks, or say there are none', () => {
+      const setAddMessage = spyOnPrinted();
+
+      parseMessageToCommand('#channel', '/ignore');
+      useIgnoreStore.setState({ masksByNetwork: { TestNet: ['troll!*@*', '*!*@spam.example'] } });
+      parseMessageToCommand('#channel', '/IGNORE');
+
+      expect(printed(setAddMessage)[0]).not.toContain('!');
+      expect(printed(setAddMessage)[1]).toContain('troll!*@*, *!*@spam.example');
+    });
+
+    it('should refuse what is not a mask', () => {
+      const setAddMessage = spyOnPrinted();
+
+      expect(parseMessageToCommand('#channel', '/ignore a@b@c')).toBe('');
+
+      expect(useIgnoreStore.getState().masksByNetwork).toEqual({});
+      expect(printed(setAddMessage)[0]).toContain('a@b@c');
+    });
+
+    it('should stop ignoring, or say the mask was not ignored', () => {
+      useIgnoreStore.setState({ masksByNetwork: { TestNet: ['troll!*@*'] } });
+      const setAddMessage = spyOnPrinted();
+
+      expect(parseMessageToCommand('#channel', '/unignore someone')).toBe('');
+      expect(parseMessageToCommand('#channel', '/unignore Troll')).toBe('');
+      expect(parseMessageToCommand('#channel', '/unignore')).toBe('');
+
+      expect(useIgnoreStore.getState().masksByNetwork).toEqual({});
+      expect(printed(setAddMessage)).toHaveLength(3);
+      expect(printed(setAddMessage)[0]).toContain('someone!*@*');
+      expect(printed(setAddMessage)[1]).toContain('Troll!*@*');
+      expect(printed(setAddMessage)[2]).toContain('/unignore');
+    });
   });
 });

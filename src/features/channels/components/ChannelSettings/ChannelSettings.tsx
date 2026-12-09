@@ -9,7 +9,7 @@ import {
 } from '@shared/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { useChannelSettingsStore, clearChannelSettingsStore, type ActiveTab } from '@features/channels/store/channelSettings';
-import { ircSendRawMessage, ircRequestMetadataList } from '@/network/irc/network';
+import { ircRequestMetadataList, ircSendCommand } from '@/network/irc/network';
 import { isSupportedOption } from '@features/settings/store/settings';
 import ModesTab from './tabs/ModesTab';
 import ListsTab from './tabs/ListsTab';
@@ -38,14 +38,11 @@ const ChannelSettingsContent = ({ channelName }: ChannelSettingsContentProps) =>
   const setIsInviteListLoading = useChannelSettingsStore((state) => state.setIsInviteListLoading);
 
   useEffect(() => {
-    // Set channel name and fetch initial data
     setChannelName(channelName);
     setIsLoading(true);
 
-    // Query current channel modes
-    ircSendRawMessage(`MODE ${channelName}`);
+    ircSendCommand(`MODE ${channelName}`, { window: channelName });
 
-    // Query lists
     setBanList([]);
     setExceptionList([]);
     setInviteList([]);
@@ -53,11 +50,10 @@ const ChannelSettingsContent = ({ channelName }: ChannelSettingsContentProps) =>
     setIsExceptionListLoading(true);
     setIsInviteListLoading(true);
 
-    ircSendRawMessage(`MODE ${channelName} b`);
-    ircSendRawMessage(`MODE ${channelName} e`);
-    ircSendRawMessage(`MODE ${channelName} I`);
+    ircSendCommand(`MODE ${channelName} b`, { window: channelName });
+    ircSendCommand(`MODE ${channelName} e`, { window: channelName });
+    ircSendCommand(`MODE ${channelName} I`, { window: channelName });
 
-    // Fetch channel metadata (display-name, avatar, etc.)
     if (isSupportedOption('metadata-display-name') || isSupportedOption('metadata-avatar')) {
       ircRequestMetadataList(channelName);
     }
@@ -98,7 +94,6 @@ const ChannelSettingsContent = ({ channelName }: ChannelSettingsContentProps) =>
 const ChannelSettings = ({ open, onOpenChange, channelName }: ChannelSettingsProps) => {
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {
-      // Clear store when dialog closes
       clearChannelSettingsStore();
     }
     onOpenChange(newOpen);
@@ -106,7 +101,7 @@ const ChannelSettings = ({ open, onOpenChange, channelName }: ChannelSettingsPro
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         {open && <ChannelSettingsContent channelName={channelName} />}
       </DialogContent>
     </Dialog>

@@ -3,6 +3,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import WizardPage, { getTimeOfDayGradient } from '../WizardPage';
 import * as settingsStore from '@features/settings/store/settings';
+import * as wizardBackgroundFile from '../../wizardBackground';
+import { type WizardBackground } from '../../wizardBackground';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -240,6 +242,14 @@ describe('WizardPage', () => {
       expect(setWizardHintDismissedSpy).toHaveBeenCalledOnce();
     });
 
+    it('should keep a gap between the hint and the card when there is no room to centre the card', () => {
+      setupMocks('nick', { isWizardHintDismissed: false });
+
+      render(<WizardPage />);
+
+      expect(screen.getByRole('status').parentElement).toHaveClass('gap-4');
+    });
+
     it('should have accessible role="status" on hint container', () => {
       setupMocks('nick', { isWizardHintDismissed: false });
 
@@ -321,6 +331,61 @@ describe('WizardPage', () => {
       expect(getTimeOfDayGradient(false)).toContain(NIGHT_MARKER);
       setHour(6);
       expect(getTimeOfDayGradient(false)).toContain(DAY_MARKER);
+    });
+  });
+
+  describe('Background', () => {
+    const renderOver = (background: WizardBackground) => {
+      vi.spyOn(wizardBackgroundFile, 'getWizardBackground').mockReturnValue(background);
+      setupMocks('nick', { isWizardHintDismissed: false });
+      return render(<WizardPage />);
+    };
+    const getCard = () => screen.getByTestId('wizard-nick').parentElement as HTMLElement;
+    const getHint = () => screen.getByRole('status').firstElementChild as HTMLElement;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      document.documentElement.removeAttribute('data-transparent-page');
+    });
+
+    it('should put frosted cards over the gradient', () => {
+      const { container } = renderOver({ kind: 'gradient' });
+
+      // jsdom drops oklch() gradients from inline styles, so only the layer itself can be seen here
+      expect(container.querySelector('[aria-hidden="true"]')).not.toBeEmptyDOMElement();
+      expect(getCard()).toHaveClass('backdrop-blur-md');
+      expect(getHint()).toHaveClass('backdrop-blur-sm');
+    });
+
+    it('should show the picture from the address under frosted cards', () => {
+      const { container } = renderOver({ kind: 'image', url: 'https://example.com/bg.png' });
+
+      expect(container.querySelector('img')).toHaveAttribute('src', 'https://example.com/bg.png');
+      expect(getCard()).toHaveClass('backdrop-blur-md');
+    });
+
+    it.each(['plain', 'transparent'] as const)('should draw no background and solid cards when it is %s', (kind) => {
+      const { container } = renderOver({ kind });
+
+      expect(container.querySelector('[aria-hidden="true"]')).toBeEmptyDOMElement();
+      expect(getCard()).toHaveClass('bg-background', 'border');
+      expect(getCard()).not.toHaveClass('backdrop-blur-md');
+      expect(getHint()).toHaveClass('bg-background', 'border');
+    });
+
+    it('should let the page underneath show through only while the wizard is shown', () => {
+      const { unmount } = renderOver({ kind: 'transparent' });
+      expect(document.documentElement).toHaveAttribute('data-transparent-page');
+
+      unmount();
+
+      expect(document.documentElement).not.toHaveAttribute('data-transparent-page');
+    });
+
+    it('should keep the page background with a plain background', () => {
+      renderOver({ kind: 'plain' });
+
+      expect(document.documentElement).not.toHaveAttribute('data-transparent-page');
     });
   });
 

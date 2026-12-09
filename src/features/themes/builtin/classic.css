@@ -5,19 +5,49 @@
  * are visible and how they are arranged:
  *
  *   .sic-msg                  message row; attributes:
- *                               [data-category="default|join|part|quit|kick|mode|notice|info|me|error|motd"]
+ *                               [data-category="default|join|part|quit|kick|mode|notice|info|me|error|motd|events"]
+ *                               ("events": one line for a run of joins/parts/quits/nick changes;
+ *                               its .sic-msg-body is the .sic-msg-events-toggle button, [data-expanded] when open)
  *                               [data-content]   present on default/me/notice (user content)
  *                               [data-grouped]   consecutive message from the same nick
  *                               [data-highlight] message mentions your nick
+ *                               [data-system]    conversation-level notice (no speaker), e.g. an E2EE handshake outcome
+ *                               [data-quote]     a line written as a quote ("> text"; the body leaves out the "> ")
+ *                               [data-reply]     a reply, with .sic-msg-reply above it
+ *                               [data-shown]     briefly, the message gone to from a reply's quote or a search result
+ *                               [data-redacted]  deleted; its body is a .sic-msg-redacted note instead of the text
  *   .sic-msg-gutter           avatar column (.sic-msg-avatar inside)
  *   .sic-msg-header           header row: .sic-msg-nick, bot icon, .sic-msg-time-header
  *   .sic-msg-line             the message line itself:
- *     .sic-msg-time-inline    timestamp: "HH:mm" + .sic-msg-time-seconds ":ss"
+ *     .sic-msg-time-inline    timestamp in the user's format: "HH:mm" + .sic-msg-time-seconds ":ss"
+ *                             (the seconds are part of the time instead when the user shows them)
  *     .sic-msg-nick-inline    sender nick (bare text — add <> via ::before/::after)
  *     .sic-msg-bot-inline     bot icon next to the inline nick
+ *     .sic-msg-e2ee           lock shown on end-to-end encrypted private messages
  *     .sic-msg-body           the message text
+ *       .sic-emoji            wraps each emoji character/sequence inside the body
+ *       .sic-msg-quote        quoted lines ("> text") within a multiline message
+ *       .sic-spoiler          text hidden in its own background color, [data-revealed] once clicked
  *     .sic-msg-time-trailing  timestamp at the end of the line
  *   .sic-msg-embeds           link previews (YouTube, images, social)
+ *   .sic-msg-reactions        reactions under the message: a .sic-reaction button
+ *                             each (.sic-reaction-emoji, .sic-reaction-count),
+ *                             [aria-pressed="true"] on your own
+ *   .sic-msg-actions          the row's hover toolbar of .sic-msg-action buttons:
+ *                             .sic-msg-reply-action replies, .sic-msg-react adds a reaction,
+ *                             .sic-msg-delete-action deletes the message
+ *   .sic-msg-reply            above a reply, first in .sic-msg-content: what it answers
+ *                             (.sic-msg-reply-icon, .sic-msg-reply-nick, .sic-msg-reply-text)
+ *
+ * Around the messages:
+ *   [data-density]            on the chat log: "comfortable" or "compact", the spacing the user chose
+ *   --sic-time-width          on the chat log: the widest time in the user's format, in ch
+ *   .sic-date-separator       day-change row: .sic-date-separator-label (the date)
+ *                             between two .sic-date-separator-rule lines, and a
+ *                             hidden .sic-date-separator-time ("00:00" + seconds)
+ *                             for themes that print it like a transcript line
+ *   .sic-typing               "nick is typing..." line below the chat; stays
+ *                             mounted and empty (:empty) while nobody types
  *
  * Colors: use the app palette variables (--msg-time, --msg-default, --msg-body,
  * --msg-join, ..., --primary, --background). Prefix rules with `.dark` for
@@ -32,14 +62,28 @@
   padding: 0.25rem 1rem;
 }
 
-.sic-msg[data-highlight] {
-  border-left: 2px solid var(--primary);
-  background-color: color-mix(in oklab, var(--primary) 5%, transparent);
+[data-density='compact'] .sic-msg {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
-/* Classic is a single-line layout: no avatar column, no header row */
+.sic-msg[data-highlight] {
+  border-left: 2px solid var(--msg-highlight);
+  background-color: color-mix(in oklab, var(--msg-highlight) 5%, transparent);
+}
+
+/* A verifiably encrypted message gets the same treatment, in its own colour —
+   distinct from --msg-highlight above, so the two signals never look like one. */
+.sic-msg[data-e2ee='ok'] {
+  border-left: 2px solid var(--msg-e2ee);
+  background-color: color-mix(in oklab, var(--msg-e2ee) 5%, transparent);
+}
+
+/* Classic is a single-line layout: no avatar column, no header row, and no
+   bot icon next to "<nick>" (it reads as an emoji; the user list marks bots) */
 .sic-msg-gutter,
 .sic-msg-header,
+.sic-msg-bot-inline,
 .sic-msg-time-trailing,
 .sic-msg-time-seconds {
   display: none;
@@ -66,9 +110,72 @@
   color: var(--msg-default);
 }
 
+/* .sic-msg-embeds sits below .sic-msg-line as its own block, so — unlike the
+   nick/body, which trail the timestamp inline — it doesn't inherit that
+   indent and starts flush under the timestamp instead of under the message.
+   Approximates the width of the time plus its trailing margin; exact
+   alignment isn't possible from pure CSS since nick length varies. */
+.sic-msg-reply,
+.sic-msg-embeds,
+.sic-msg-reactions {
+  margin-left: calc(var(--sic-time-width, 5ch) + 0.5rem);
+}
+
+/* Emoji render larger than surrounding text so they stay recognizable.
+   text-bottom keeps the surrounding text pinned to its normal baseline —
+   the (taller) emoji grows upward instead of the whole line re-centering. */
+.sic-emoji {
+  display: inline-block;
+  font-size: 1.4em;
+  line-height: 1;
+  vertical-align: text-bottom;
+}
+
 .sic-msg[data-category='join'] .sic-msg-body,
 .sic-msg[data-category='part'] .sic-msg-body,
 .sic-msg[data-category='quit'] .sic-msg-body,
-.sic-msg[data-category='kick'] .sic-msg-body {
+.sic-msg[data-category='kick'] .sic-msg-body,
+.sic-msg[data-category='events'] .sic-msg-body {
   font-style: italic;
+}
+
+/* System messages (join/part/quit/kick/mode/notice-as-system/info/error): no
+   link previews — a kick/part reason can contain a URL, and a preview under
+   an italic membership line reads as noise, not content. Matches Modern. */
+.sic-msg:not([data-content]) .sic-msg-embeds {
+  display: none;
+}
+
+/* Conversation-level system notices (e.g. E2EE handshake outcomes): centred and
+   set off from the line above so a header-less line doesn't read as a
+   continuation of whoever spoke last. */
+.sic-msg[data-system] {
+  margin-top: 0.375rem;
+  text-align: center;
+}
+
+.sic-msg[data-system] .sic-msg-time-inline {
+  display: none;
+}
+
+.sic-msg[data-system] .sic-msg-body {
+  margin-left: 0;
+}
+
+/* The typing line lines up with the timestamps instead of Modern's avatar indent */
+.sic-typing {
+  padding-left: 1rem;
+}
+
+/* End-to-end encryption indicator: inherits the timestamp colour by default,
+   with the failure state left in its inline error colour so an unreadable
+   message stays visually distinct from a successfully decrypted one. */
+.sic-msg-e2ee {
+  vertical-align: -0.125em;
+  opacity: 0.85;
+}
+
+.sic-msg[data-e2ee='failed'] .sic-msg-body {
+  font-style: italic;
+  opacity: 0.75;
 }

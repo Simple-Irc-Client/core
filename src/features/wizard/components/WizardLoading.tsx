@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { Progress } from '@shared/components/ui/progress';
 import { Button } from '@shared/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { getIsPasswordRequired, setWizardStep, setWizardCompleted, useSettingsStore, setWizardProgress, getWizardProgress, resetAndGoToStart, setIsConnecting } from '@features/settings/store/settings';
 import { ircConnect, ircDisconnect, ircJoinChannels, on, off } from '@/network/irc/network';
 import { getChannelParam } from '@shared/lib/queryParams';
+import { isBouncerControlConnection } from '@/network/irc/bouncer';
 import { getPendingSTSUpgrade } from '@/network/irc/sts';
 import { redactSensitiveIrc } from '@shared/lib/utils';
 
@@ -23,22 +24,19 @@ const WizardLoading = () => {
   const [lastServerMessage, setLastServerMessage] = useState('');
   const [messageKey, setMessageKey] = useState(0);
 
-  // Track latest raw IRC message from the server for debugging
   useEffect(() => {
     const handleIrcEvent = (data: { type: string; line?: string }): void => {
-      if (data?.type === 'close') {
+      if (data.type === 'close') {
         setIsConnecting(false);
         return;
       }
-      if (data?.type === 'raw' && data.line) {
-        // Redact sensitive info (passwords, SASL tokens) then extract trailing text
+      if (data.type === 'raw' && data.line) {
         const safe = redactSensitiveIrc(data.line);
         const colonIndex = safe.indexOf(' :');
         const display = colonIndex !== -1 ? safe.substring(colonIndex + 2) : safe;
         setLastServerMessage(display.length > 120 ? display.substring(0, 120) + '...' : display);
         setMessageKey((k) => k + 1);
 
-        // Gradually increase progress while connecting (value 1→2 range)
         const current = getWizardProgress();
         if (current.value >= 1 && current.value < 2) {
           const remaining = 2 - current.value;
@@ -74,24 +72,34 @@ const WizardLoading = () => {
 
   const showTimeoutUI = isTimedOut && isConnecting;
 
+  const setProgress = useEffectEvent((value: number, labelKey: string) => {
+    setWizardProgress(value, t(labelKey));
+  });
+
   useEffect(() => {
     if (isConnecting) {
       if (getPendingSTSUpgrade()) {
-        setWizardProgress(4 / 3, t('wizard.loading.connectingSecure'));
+        setProgress(4 / 3, 'wizard.loading.connectingSecure');
       } else {
-        setWizardProgress(1, t('wizard.loading.connecting'));
+        setProgress(1, 'wizard.loading.connecting');
       }
       return undefined;
     }
 
     if (isConnected) {
-      setWizardProgress(2, t('wizard.loading.connected'));
+      setProgress(2, 'wizard.loading.connected');
 
       const timeout2 = setTimeout(() => {
-        setWizardProgress(3, t('wizard.loading.isPasswordRequired'));
+        setProgress(3, 'wizard.loading.isPasswordRequired');
       }, 2_000); // 2 sec
 
       const timeout5 = setTimeout(() => {
+        // The bouncer's own connection: a network is picked first
+        if (isBouncerControlConnection()) {
+          setWizardStep('networks');
+          return;
+        }
+
         const isPasswordRequired = getIsPasswordRequired();
         if (isPasswordRequired === false || isPasswordRequired === undefined) {
           const channels = getChannelParam();
@@ -110,13 +118,11 @@ const WizardLoading = () => {
       };
     }
 
-    // Read current value via getter to avoid dependency
-    // Skip showing "Disconnected" if there's a pending STS upgrade (reconnecting with TLS)
-    if (!isConnecting && !isConnected && getWizardProgress().value !== 0 && !getPendingSTSUpgrade()) {
-      setWizardProgress(0, t('wizard.loading.disconnected'));
+    // Not during an STS upgrade (reconnecting with TLS)
+    if (getWizardProgress().value !== 0 && !getPendingSTSUpgrade()) {
+      setProgress(0, 'wizard.loading.disconnected');
     }
     return undefined;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConnecting, isConnected]);
 
   const handleGoBack = (): void => {

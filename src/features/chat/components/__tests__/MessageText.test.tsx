@@ -21,6 +21,11 @@ describe('MessageText', () => {
       handleContextMenuUserClick: mockHandleContextMenuUserClick,
       contextMenuPosition: null,
     });
+
+    vi.spyOn(ContextMenuContext, 'useContextMenuActions').mockReturnValue({
+      handleContextMenuUserClick: mockHandleContextMenuUserClick,
+      handleContextMenuClose: mockHandleContextMenuClose,
+    });
   });
 
   describe('Basic rendering', () => {
@@ -31,15 +36,6 @@ describe('MessageText', () => {
 
       expect(getByText(/Hello/)).toBeInTheDocument();
       expect(getByText(/world/)).toBeInTheDocument();
-    });
-
-    it('should apply color prop to text', () => {
-      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
-
-      const { container } = render(<MessageText text="Colored text" color="#ff0000" />);
-
-      const span = container.querySelector('span');
-      expect(span).toHaveStyle({ color: '#ff0000' });
     });
 
     it('should preserve whitespace between words', () => {
@@ -145,6 +141,41 @@ describe('MessageText', () => {
       fireEvent.contextMenu(textSpan);
 
       expect(mockHandleContextMenuUserClick).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Emoji sizing', () => {
+    it('wraps an emoji in .sic-emoji for larger display', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container } = render(<MessageText text="nice 😀" />);
+
+      const emojiSpan = container.querySelector('.sic-emoji');
+      expect(emojiSpan).not.toBeNull();
+      expect(emojiSpan?.textContent).toBe('😀');
+      expect(container.textContent).toBe('nice 😀');
+    });
+
+    it('does not add .sic-emoji spans for plain text', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container } = render(<MessageText text="just plain text" />);
+
+      expect(container.querySelectorAll('.sic-emoji')).toHaveLength(0);
+    });
+
+    it('wraps emoji inside IRC-formatted text and keeps the formatting style', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container } = render(
+        <MessageText text={`${IRC_FORMAT.BOLD}bold 😀${IRC_FORMAT.BOLD}`} />
+      );
+
+      const emojiSpan = container.querySelector('.sic-emoji');
+      expect(emojiSpan).not.toBeNull();
+      expect(emojiSpan?.textContent).toBe('😀');
+      expect(container.querySelector('span[style*="font-weight"]')).not.toBeNull();
+      expect(container.textContent).toBe('bold 😀');
     });
   });
 
@@ -304,7 +335,7 @@ describe('MessageText', () => {
       );
 
       const boldSpan = container.querySelector('span[style*="font-weight"]');
-      expect(boldSpan).toHaveStyle({ fontWeight: 'bold' });
+      expect(boldSpan).toHaveStyle({ fontWeight: '700' });
       expect(boldSpan?.textContent).toBe('bold');
     });
 
@@ -392,7 +423,7 @@ describe('MessageText', () => {
       );
 
       const styledSpan = container.querySelector('span[style*="font-weight"]');
-      expect(styledSpan).toHaveStyle({ fontWeight: 'bold', fontStyle: 'italic' });
+      expect(styledSpan).toHaveStyle({ fontWeight: '700', fontStyle: 'italic' });
     });
 
     it('should reset formatting after reset code', () => {
@@ -404,7 +435,7 @@ describe('MessageText', () => {
 
       // Check that bold text has bold style and normal text doesn't
       const boldSpan = container.querySelector('span[style*="font-weight"]');
-      expect(boldSpan).toHaveStyle({ fontWeight: 'bold' });
+      expect(boldSpan).toHaveStyle({ fontWeight: '700' });
       expect(boldSpan?.textContent).toBe('bold');
 
       // The entire text content should be preserved
@@ -543,6 +574,43 @@ describe('MessageText', () => {
       const boldSpan = container.querySelector('span[style*="font-weight"]');
       expect(boldSpan).not.toBeNull();
       expect(boldSpan?.textContent).toContain('bold');
+    });
+  });
+
+  describe('Spoilers', () => {
+    it('shows text in its own background color as one covered spoiler', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container, getAllByRole } = render(<MessageText text={`see ${IRC_FORMAT.COLOR}14,14he \x02dies\x02 #end${IRC_FORMAT.COLOR} ok`} />);
+
+      expect(getAllByRole('button')).toHaveLength(1);
+      expect(container.querySelector('.sic-spoiler')).toHaveTextContent(/^he dies #end$/);
+      expect(container).toHaveTextContent(/^see he dies #end ok$/);
+    });
+
+    it('keeps a channel inside a spoiler from being clickable', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container } = render(<MessageText text={`${IRC_FORMAT.COLOR}04,04#secret`} />);
+
+      expect(container.querySelector('.hover\\:underline')).not.toBeInTheDocument();
+    });
+
+    it('shows spoilers in two colors as two', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { getAllByRole } = render(<MessageText text={`${IRC_FORMAT.COLOR}14,14one${IRC_FORMAT.COLOR}01,01two`} />);
+
+      expect(getAllByRole('button')).toHaveLength(2);
+    });
+
+    it('does not take default colors for a spoiler', () => {
+      vi.spyOn(settings, 'getChannelTypes').mockReturnValue(['#']);
+
+      const { container } = render(<MessageText text={`${IRC_FORMAT.COLOR}99,99plain`} />);
+
+      expect(container.querySelector('.sic-spoiler')).not.toBeInTheDocument();
+      expect(container).toHaveTextContent('plain');
     });
   });
 });

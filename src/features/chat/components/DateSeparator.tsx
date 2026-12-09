@@ -1,16 +1,26 @@
 import { useTranslation } from 'react-i18next';
 import { format } from 'date-fns';
 import { getDateFnsLocale } from '@/shared/lib/dateLocale';
+import MessageTime from './MessageTime';
 
-const DateSeparator = ({ date }: { date: Date }) => {
+interface DateSeparatorProps {
+  date: Date;
+  fontSizeClass: string;
+}
+
+const DateSeparator = ({ date, fontSizeClass }: DateSeparatorProps) => {
   const { t } = useTranslation();
+  const locale = getDateFnsLocale();
   return (
-    <div className="flex items-center gap-3 px-4 py-2" role="separator">
-      <div className="flex-1 border-t border-muted-foreground/25" />
-      <span className="text-xs text-muted-foreground whitespace-nowrap">
-        {t('main.chat.dateChanged', { date: format(date, 'PPP', { locale: getDateFnsLocale() }) })}
+    <div className={`sic-date-separator flex items-center gap-3 px-4 py-2 ${fontSizeClass}`} role="separator">
+      <span className="sic-date-separator-time hidden">
+        <MessageTime time={date} />
       </span>
-      <div className="flex-1 border-t border-muted-foreground/25" />
+      <div className="sic-date-separator-rule flex-1 border-t border-muted-foreground/25" />
+      <span className="sic-date-separator-label text-xs text-muted-foreground whitespace-nowrap">
+        {t('main.chat.dateChanged', { date: format(date, 'PPP', { locale }) })}
+      </span>
+      <div className="sic-date-separator-rule flex-1 border-t border-muted-foreground/25" />
     </div>
   );
 };

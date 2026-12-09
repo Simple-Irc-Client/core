@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import Users from '../Users';
 import * as settingsStore from '@features/settings/store/settings';
 import * as currentStore from '@features/chat/store/current';
+import { currentStoreState } from '@features/chat/store/__tests__/currentStoreState';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
 import * as DrawersContext from '@/providers/DrawersContext';
 import { ChannelCategory } from '@shared/types';
@@ -68,17 +69,7 @@ describe('Users', () => {
     );
 
     vi.spyOn(currentStore, 'useCurrentStore').mockImplementation((selector) =>
-      selector({
-        users,
-        topic: '',
-        messages: [],
-        typing: [],
-        setUpdateTopic: vi.fn(),
-        setUpdateMessages: vi.fn(),
-        setUpdateUsers: vi.fn(),
-        setUpdateTyping: vi.fn(),
-        setClearAll: vi.fn(),
-      })
+      selector(currentStoreState({ users }))
     );
 
     vi.spyOn(ContextMenuContext, 'useContextMenu').mockReturnValue({
@@ -91,9 +82,14 @@ describe('Users', () => {
       contextMenuPosition: null,
     });
 
+    vi.spyOn(ContextMenuContext, 'useContextMenuActions').mockReturnValue({
+      handleContextMenuUserClick: mockHandleContextMenuUserClick,
+      handleContextMenuClose: vi.fn(),
+    });
+
     vi.spyOn(DrawersContext, 'useUsersDrawer').mockReturnValue({
       isUsersDrawerOpen,
-      setUsersDrawerStatus: mockSetUsersDrawerStatus,
+      toggleUsersDrawer: mockSetUsersDrawerStatus,
     });
   };
 
@@ -157,12 +153,7 @@ describe('Users', () => {
 
       render(<Users />);
 
-      // Initially shows the image
-      const img = screen.getByRole('img');
-      expect(img).toBeInTheDocument();
-
-      // Simulate image load error (404 or network error)
-      fireEvent.error(img);
+      fireEvent.error(screen.getByAltText('BrokenUser'));
 
       // After error, should show fallback letter instead of image
       expect(screen.getByText('B')).toBeInTheDocument();
@@ -882,7 +873,7 @@ describe('Users', () => {
       expect(buttons).toHaveLength(1); // Only the user button
     });
 
-    it('should call setUsersDrawerStatus when close button is clicked', () => {
+    it('should call toggleUsersDrawer when close button is clicked', () => {
       setupMocks({
         users: [createUser({ nick: 'testUser' })],
         isUsersDrawerOpen: true,

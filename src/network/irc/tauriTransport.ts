@@ -1,9 +1,4 @@
-/**
- * Tauri IRC transport. Mirrors the public surface of `directWebSocket.ts`
- * so `transport.ts` can swap them at runtime without the kernel knowing
- * which one is in play. Routes raw IRC lines through the `irc_*` Tauri
- * commands and listens on the per-connection event channel.
- */
+// Same surface as directWebSocket.ts, so transport.ts can swap them at runtime
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { type Server } from './servers';
 import { parseServer } from './helpers';
@@ -15,17 +10,26 @@ type TauriIrcEvent =
   | { type: 'error'; message: string };
 
 let connectionId: string | null = null;
+// Bumped on connect/disconnect so a superseded attempt's late results are ignored
+let generation = 0;
 let isConnectingFlag = false;
 let isConnectedFlag = false;
 let eventCallback: ((eventName: string, data: unknown) => void) | null = null;
+/** Tauri runs every command as a task of its own, so each waits for the one before it to keep lines in order */
+let outboundCommands: Promise<void> = Promise.resolve();
+
+const enqueueCommand = (command: () => Promise<unknown>): Promise<void> => {
+  outboundCommands = outboundCommands.then(async () => {
+    await command();
+  });
+  return outboundCommands;
+};
 
 const triggerEvent = (eventName: string, data: unknown): void => {
   eventCallback?.(eventName, data);
 };
 
 const cleanup = (): void => {
-  // The Rust driver stops sending on its channel once the connection ends,
-  // so there is no subscription to tear down — just forget the id.
   connectionId = null;
 };
 
@@ -34,19 +38,14 @@ const handleEvent = (payload: TauriIrcEvent): void => {
     case 'socketConnected':
       isConnectingFlag = false;
       isConnectedFlag = true;
-      // Routed through the same 'sic-irc-event' channel the kernel listens on
-      // (like 'raw'/'close'), so the kernel's handleConnect runs and sends the
-      // registration burst. A bare 'connect' event name has no subscriber.
+      // The kernel registers on this; a bare 'connect' event name has no subscriber
       triggerEvent('sic-irc-event', { type: 'connect' });
       break;
     case 'raw':
-      // The driver only emits inbound lines now (no outbound echo), so forward
-      // every one straight to the kernel.
       triggerEvent('sic-irc-event', { type: 'raw', line: payload.line });
       break;
     case 'error':
-      // Surface the reason to the kernel (status window) rather than dropping
-      // it. A fatal error is followed by 'closed'.
+      // A fatal error is followed by 'closed'
       triggerEvent('sic-irc-event', { type: 'error', line: payload.message });
       break;
     case 'closed':
@@ -69,49 +68,51 @@ export const setTauriEncryption = (enabled: boolean): void => {
   void enabled;
 };
 
+/** Supersedes any previous connection, even one still connecting. */
 export const initTauriIrc = (server: Server): void => {
-  if (isConnectingFlag) {
-    throw new Error('Tauri IRC connection already in progress');
-  }
-  // Tear down any prior connection silently before starting a new one.
-  if (connectionId !== null) {
-    const oldId = connectionId;
-    cleanup();
-    void invoke('irc_disconnect', { id: oldId }).catch(() => {
-      // already gone
-    });
-  }
+  disconnectTauriIrc();
 
   const parsed = parseServer(server);
   if (!parsed?.host) {
     throw new Error('Unable to connect - server host is empty');
   }
 
+  const attempt = ++generation;
   isConnectingFlag = true;
   isConnectedFlag = false;
 
   const tls = server.tls ?? false;
-  const port = parsed.port ?? (tls ? 6697 : 6667);
 
   void (async () => {
     try {
-      // Create the channel BEFORE invoking so the event sink exists before
-      // the Rust driver produces its first event. This closes the race the
-      // old emit/listen pair had, where the registration burst and the
-      // `connected` event could be emitted before `listen()` attached.
+      // Created before invoking, so no event can arrive before the sink exists
       const channel = new Channel<TauriIrcEvent>();
-      channel.onmessage = handleEvent;
+      channel.onmessage = (payload) => {
+        if (attempt === generation) {
+          handleEvent(payload);
+        }
+      };
       const id = await invoke<string>('irc_connect', {
         options: {
           host: parsed.host,
-          port,
+          port: parsed.port,
           tls,
           encoding: server.encoding ?? 'utf8',
         },
         onEvent: channel,
       });
+      if (attempt !== generation) {
+        // Superseded while in flight: close the spawned connection rather than leak it
+        void invoke('irc_disconnect', { id }).catch(() => {
+          // already gone
+        });
+        return;
+      }
       connectionId = id;
     } catch (err) {
+      if (attempt !== generation) {
+        return;
+      }
       isConnectingFlag = false;
       isConnectedFlag = false;
       triggerEvent('sic-irc-event', { type: 'error', line: errorMessage(err) });
@@ -123,15 +124,18 @@ export const initTauriIrc = (server: Server): void => {
 const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-export const sendTauriRaw = async (line: string): Promise<void> => {
-  if (!connectionId) {
-    return;
+export const sendTauriRaw = (line: string): Promise<void> => {
+  const id = connectionId;
+  if (!id) {
+    return Promise.resolve();
   }
-  try {
-    await invoke('irc_send', { id: connectionId, line });
-  } catch (err) {
-    triggerEvent('sic-irc-event', { type: 'error', line: errorMessage(err) });
-  }
+  return enqueueCommand(async () => {
+    try {
+      await invoke('irc_send', { id, line });
+    } catch (err) {
+      triggerEvent('sic-irc-event', { type: 'error', line: errorMessage(err) });
+    }
+  });
 };
 
 export const isTauriConnected = (): boolean => isConnectedFlag;
@@ -139,12 +143,14 @@ export const isTauriConnecting = (): boolean => isConnectingFlag;
 
 export const disconnectTauriIrc = (): void => {
   const id = connectionId;
+  generation++;
   cleanup();
   isConnectingFlag = false;
   isConnectedFlag = false;
   if (id) {
-    void invoke('irc_disconnect', { id }).catch(() => {
+    // After the lines already sent, so a QUIT still goes out
+    void enqueueCommand(() => invoke('irc_disconnect', { id }).catch(() => {
       // already gone — no kernel-visible event needed
-    });
+    }));
   }
 };

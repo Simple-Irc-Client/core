@@ -12,20 +12,22 @@ export interface ContextMenuContextProps {
   handleContextMenuClose: () => void;
 }
 
-export const ContextMenuContext = createContext<ContextMenuContextProps>({
-  contextMenuAnchorElement: null,
-  contextMenuOpen: false,
-  contextMenuCategory: undefined,
-  contextMenuItem: undefined,
-  contextMenuPosition: null,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  handleContextMenuUserClick: function (_event: React.MouseEvent<HTMLElement>, _category: ContextMenuCategory, _item: string): void {
-    throw new Error('Function not implemented.');
-  },
-  handleContextMenuClose: function (): void {
-    throw new Error('Function not implemented.');
-  },
-});
+export const ContextMenuContext = createContext<ContextMenuContextProps | null>(null);
+
+/** A never-changing context, so consumers like chat messages aren't re-rendered on every menu change. */
+export type ContextMenuActions = Pick<ContextMenuContextProps, 'handleContextMenuUserClick' | 'handleContextMenuClose'>;
+
+export const ContextMenuActionsContext = createContext<ContextMenuActions | null>(null);
+
+export const useContextMenuActions = (): ContextMenuActions => {
+  const context = useContext(ContextMenuActionsContext);
+
+  if (context === null) {
+    throw new Error(`"ContextMenuProvider" must be present in the DOM tree`);
+  }
+
+  return context;
+};
 
 export const useContextMenu = (): ContextMenuContextProps => {
   const context = useContext(ContextMenuContext);

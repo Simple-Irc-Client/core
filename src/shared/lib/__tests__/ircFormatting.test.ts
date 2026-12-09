@@ -5,7 +5,9 @@ import {
   hasIrcFormatting,
   stripIrcFormatting,
   IRC_FORMAT,
+  getStyleFromFormatState,
 } from '../ircFormatting';
+import type { FormatState } from '../ircFormatting';
 
 describe('ircFormatting', () => {
   describe('hasIrcFormatting', () => {
@@ -45,6 +47,10 @@ describe('ircFormatting', () => {
 
     it('should strip color codes with foreground and background', () => {
       expect(stripIrcFormatting(`${IRC_FORMAT.COLOR}4,2red on blue`)).toBe('red on blue');
+    });
+
+    it('should not join what follows a removed color code into a hex color code', () => {
+      expect(stripIrcFormatting(`${IRC_FORMAT.HEX_COLOR}FF0000${IRC_FORMAT.COLOR}04,ABCDEF`)).toBe(',ABCDEF');
     });
 
     it('should strip hex color codes', () => {
@@ -154,6 +160,22 @@ describe('ircFormatting', () => {
         expect(result[0]!.text).toBe('text');
         expect(result[0]!.style.foreground).toBe('#FF0000');
         expect(result[0]!.style.background).toBe('#00007F');
+      });
+
+      it('should keep a comma with no background color after it as text', () => {
+        const result = parseIrcFormatting(`${IRC_FORMAT.COLOR}04, and then`);
+        expect(result).toHaveLength(1);
+        expect(result[0]!.text).toBe(', and then');
+        expect(result[0]!.style.foreground).toBe('#FF0000');
+        expect(result[0]!.style.background).toBe(null);
+      });
+
+      it('should keep a comma with no hex background color after it as text', () => {
+        const result = parseIrcFormatting(`${IRC_FORMAT.HEX_COLOR}FF0000,zz`);
+        expect(result).toHaveLength(1);
+        expect(result[0]!.text).toBe(',zz');
+        expect(result[0]!.style.foreground).toBe('#FF0000');
+        expect(result[0]!.style.background).toBe(null);
       });
 
       it('should reset colors with bare color code', () => {
@@ -399,5 +421,37 @@ describe('ircFormatting', () => {
         expect(result[0]!.style.background).toBe(null);
       });
     });
+  });
+});
+
+describe('getStyleFromFormatState contrast', () => {
+  const plain: FormatState = {
+    bold: false, italic: false, underline: false, strikethrough: false,
+    monospace: false, reverse: false, foreground: null, background: null,
+  };
+  const LIGHT_PAPER = 0.95;
+
+  it('should keep a sender color as-is when no background luminance is given', () => {
+    expect(getStyleFromFormatState({ ...plain, foreground: '#ffffff' }).color).toBe('#ffffff');
+  });
+
+  it('should adjust white text that would vanish on a light theme', () => {
+    const color = getStyleFromFormatState({ ...plain, foreground: '#ffffff' }, undefined, LIGHT_PAPER).color;
+    expect(color).not.toBe('#ffffff');
+    expect(color).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it('should keep a readable sender color unchanged', () => {
+    expect(getStyleFromFormatState({ ...plain, foreground: '#000000' }, undefined, LIGHT_PAPER).color).toBe('#000000');
+  });
+
+  it('should keep the sender color when they also set a background', () => {
+    const style = getStyleFromFormatState({ ...plain, foreground: '#ffffff', background: '#000000' }, undefined, LIGHT_PAPER);
+    expect(style.color).toBe('#ffffff');
+    expect(style.backgroundColor).toBe('#000000');
+  });
+
+  it('should not adjust the base color (theme-controlled)', () => {
+    expect(getStyleFromFormatState(plain, '#ffffff', LIGHT_PAPER).color).toBe('#ffffff');
   });
 });

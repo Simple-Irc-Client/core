@@ -14,23 +14,6 @@ vi.mock('@/network/encryption', () => ({
   isEncryptionAvailable: () => mockIsEncryptionAvailable(),
 }));
 
-// Mock helpers module
-vi.mock('../helpers', () => ({
-  parseServer: vi.fn((server: Server) => {
-    if (!server || !server.servers || server.servers.length === 0) {
-      return undefined;
-    }
-    const serverStr = server.servers[0];
-    if (!serverStr) return undefined;
-    const [hostPart, portPart] = serverStr.split(':');
-    return {
-      host: hostPart,
-      port: portPart ? Number.parseInt(portPart, 10) : 6667,
-      tls: server.tls ?? false,
-    };
-  }),
-}));
-
 // Mock WebSocket interface
 interface MockWebSocket {
   url: string;
@@ -127,6 +110,70 @@ describe('directWebSocket', () => {
       expect(lastCreatedSocket?.url).toBe('wss://testnet.example.com:8080');
     });
 
+    it('should bracket an IPv6 host in the WebSocket URL', () => {
+      const server: Server = {
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['[2a05:b0c6:5006:b75c::17]:48000'],
+        connectionType: 'websocket',
+        tls: true,
+      };
+
+      directWebSocket.initDirectWebSocket(server);
+
+      expect(lastCreatedSocket?.url).toBe('wss://[2a05:b0c6:5006:b75c::17]:48000');
+    });
+
+    describe('when the browser rejects the WebSocket URL', () => {
+      const rejectedServer: Server = {
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['testnet.example.com'],
+        connectionType: 'websocket',
+        websocketUrl: 'wss://rejected.example.com/',
+      };
+
+      const rejectUrls = (): void => {
+        vi.stubGlobal('WebSocket', function rejectingWebSocket(url: string) {
+          throw new SyntaxError(`The URL '${url}' is invalid.`);
+        });
+      };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        rejectUrls();
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.stubGlobal('WebSocket', MockWebSocketClass);
+      });
+
+      it('reports it as a failed connection, after the caller has finished setting up', () => {
+        expect(() => directWebSocket.initDirectWebSocket(rejectedServer)).not.toThrow();
+        expect(eventCallback).not.toHaveBeenCalled();
+        expect(directWebSocket.isDirectConnecting()).toBe(false);
+
+        vi.runAllTimers();
+
+        expect(eventCallback.mock.calls).toStrictEqual([
+          ['sic-irc-event', { type: 'error', line: "The URL 'wss://rejected.example.com/' is invalid." }],
+          ['sic-irc-event', { type: 'close' }],
+        ]);
+      });
+
+      it('does not report it once the connection is superseded', () => {
+        directWebSocket.initDirectWebSocket(rejectedServer);
+        directWebSocket.disconnectDirect();
+
+        vi.runAllTimers();
+
+        expect(eventCallback).not.toHaveBeenCalled();
+      });
+    });
+
     it('should use ws:// protocol when tls is false', () => {
       const server: Server = {
         default: 0,
@@ -191,7 +238,7 @@ describe('directWebSocket', () => {
       expect(eventCallback).toHaveBeenCalledWith('sic-irc-event', { type: 'connect' });
     });
 
-    it('should close existing connection before creating new one', async () => {
+    it('should close existing connection before creating new one', () => {
       const server: Server = {
         default: 0,
         encoding: 'utf8',
@@ -204,15 +251,12 @@ describe('directWebSocket', () => {
       directWebSocket.initDirectWebSocket(server);
       const firstSocket = lastCreatedSocket;
 
-      // Simulate connection established to clear isDirectConnectingFlag
-      await firstSocket?.onopen?.();
-
       directWebSocket.initDirectWebSocket(server);
 
       expect(firstSocket?.close).toHaveBeenCalled();
     });
 
-    it('should remove event handlers from old socket when creating new one', async () => {
+    it('should remove event handlers from old socket when creating new one', () => {
       const server: Server = {
         default: 0,
         encoding: 'utf8',
@@ -224,9 +268,6 @@ describe('directWebSocket', () => {
 
       directWebSocket.initDirectWebSocket(server);
       const firstSocket = lastCreatedSocket as MockWebSocket;
-
-      // Simulate connection established to clear isDirectConnectingFlag
-      await firstSocket.onopen?.();
 
       // The first socket should have handlers
       expect(firstSocket.onclose).not.toBeNull();
@@ -241,6 +282,25 @@ describe('directWebSocket', () => {
       expect(firstSocket.onerror).toBeNull();
       expect(firstSocket.onmessage).toBeNull();
       expect(firstSocket.onopen).toBeNull();
+    });
+
+    it('should replace a socket that is still connecting', () => {
+      const server: Server = {
+        default: 0,
+        encoding: 'utf8',
+        network: 'TestNet',
+        servers: ['testnet.example.com'],
+        connectionType: 'websocket',
+        websocketUrl: 'wss://testnet.example.com/',
+      };
+      directWebSocket.initDirectWebSocket(server);
+      const connectingSocket = lastCreatedSocket as MockWebSocket;
+
+      directWebSocket.initDirectWebSocket(server);
+
+      expect(connectingSocket.close).toHaveBeenCalled();
+      expect(lastCreatedSocket).not.toBe(connectingSocket);
+      expect(directWebSocket.isDirectConnecting()).toBe(true);
     });
   });
 
@@ -673,6 +733,83 @@ describe('directWebSocket', () => {
         (call) => call[0] === 'sic-irc-event' && call[1]?.type === 'raw'
       );
       expect(rawCalls.length).toBeLessThanOrEqual(1);
+    });
+
+    /** Decryption that finishes when the test says so */
+    const holdDecryption = () => {
+      const pending: (() => void)[] = [];
+      mockIsEncryptionAvailable.mockReturnValue(true);
+      mockDecryptString.mockImplementation((data: string) => new Promise((resolve) => {
+        pending.push(() => resolve(data.replace('enc:', '')));
+      }));
+      return { releaseAll: () => pending.splice(0).forEach((release) => release()) };
+    };
+
+    const deliveredEvents = () => eventCallback.mock.calls
+      .filter(([name]) => name === 'sic-irc-event')
+      .map(([, event]) => (event as { type: string; line?: string }).line ?? event.type);
+
+    it('should deliver the close only after the lines still being decrypted', async () => {
+      const decryption = holdDecryption();
+      const socket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+
+      socket.onmessage?.({ data: 'enc:ERROR :Closing Link (Quit: bye)' });
+      socket.onclose?.();
+      decryption.releaseAll();
+
+      await vi.waitFor(() => expect(deliveredEvents()).toEqual(['ERROR :Closing Link (Quit: bye)', 'close']));
+    });
+
+    it('should drop a superseded socket\'s line still being decrypted, and deliver its successor\'s lines', async () => {
+      const decryption = holdDecryption();
+      const oldSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      oldSocket.onmessage?.({ data: 'enc::old PRIVMSG #a :from the old connection' });
+
+      directWebSocket.disconnectDirect();
+      const newSocket = await connectAndGetSocket();
+      newSocket.onmessage?.({ data: ':new PRIVMSG #a :first' });
+      decryption.releaseAll();
+      newSocket.onmessage?.({ data: ':new PRIVMSG #a :second' });
+
+      await vi.waitFor(() => expect(deliveredEvents()).toEqual([':new PRIVMSG #a :first', ':new PRIVMSG #a :second']));
+    });
+
+    it('should not let a superseded socket\'s failed decryption take over its successor\'s lines', async () => {
+      mockIsEncryptionAvailable.mockReturnValue(true);
+      let failDecryption!: () => void;
+      mockDecryptString.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        failDecryption = () => reject(new Error('Decryption failed'));
+      }));
+      const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const oldSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      oldSocket.onmessage?.({ data: 'garbled' });
+
+      directWebSocket.disconnectDirect();
+      const newSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      mockDecryptString.mockImplementation((data: string) => new Promise(() => data));
+      newSocket.onmessage?.({ data: 'enc::new PRIVMSG #a :still decrypting' });
+      failDecryption();
+      newSocket.onmessage?.({ data: 'enc::new PRIVMSG #a :queued behind it' });
+
+      await vi.waitFor(() => expect(logError).toHaveBeenCalled());
+      expect(mockDecryptString).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not deliver the rest of a batch once a line of it disconnected', async () => {
+      const socket = await connectAndGetSocket();
+      eventCallback.mockImplementation((_name: string, event: { line?: string }) => {
+        if (event.line?.includes(' CAP ')) {
+          directWebSocket.disconnectDirect();
+        }
+      });
+
+      socket.onmessage?.({ data: ':server CAP * LS :sts=port=6697\r\n:server NOTICE * :after the disconnect' });
+
+      expect(deliveredEvents()).toEqual([':server CAP * LS :sts=port=6697']);
     });
 
     it('should not use decryption when encryption is disabled', async () => {

@@ -1,34 +1,41 @@
 import { useMemo, useState } from 'react';
-import { Hash, Home, Wrench, User, X, Plus, WifiOff } from 'lucide-react';
-import { getCurrentChannelName, setCurrentChannelName, useSettingsStore, type FontSize } from '@features/settings/store/settings';
+import { X, Plus, WifiOff } from 'lucide-react';
+import { getCurrentChannelName, isSameName, setCurrentChannelName, useSettingsStore, fontSizeClasses } from '@features/settings/store/settings';
 import { ChannelCategory, type Channel } from '@shared/types';
 import Avatar from '@shared/components/Avatar';
 import { serverIcons } from '@/network/irc/servers';
-
-const fontSizeClasses: Record<FontSize, string> = {
-  small: 'text-xs',
-  medium: 'text-sm',
-  large: 'text-base',
-};
 import { useTranslation } from 'react-i18next';
-import { setRemoveChannel, useChannelsStore } from '@features/channels/store/channels';
+import { CHANNEL_CATEGORY_ORDER, setRemoveChannel, useChannelsStore } from '@features/channels/store/channels';
 import { channelsWidth as defaultChannelsWidth } from '@/config/theme';
 import { ircJoinChannels, ircPartChannel } from '@/network/irc/network';
 import { useChannelsDrawer } from '@/providers/DrawersContext';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { getChannelListSortedByUsers, useChannelListStore } from '@features/channels/store/channelList';
 import { Button } from '@shared/components/ui/button';
-import { Badge } from '@shared/components/ui/badge';
 import { cn } from '@shared/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@shared/components/ui/tooltip';
 import ChannelListDialog from '@shared/components/ChannelListDialog';
 import Friends from '@features/friends/components/Friends';
 import DccTransfers from '@features/dcc/components/DccTransfers';
 import DccOfferDialog from '@features/dcc/components/DccOfferDialog';
+import { unsubscribeDmPresence } from '@features/dmPresence/dmPresence';
+import DmPresenceDot from '@features/dmPresence/components/DmPresenceDot';
+import AppVersion from './AppVersion';
+import ChannelIcon from './ChannelIcon';
+import UnreadBadge from './UnreadBadge';
 
 interface ChannelsProps {
   width?: number;
 }
+
+// Bounded width: a stalled connection or clock jump can produce huge readings
+const formatLagMs = (ms: number): string => {
+  if (ms < 1000) {
+    return `${ms}ms`;
+  }
+  const seconds = ms / 1000;
+  return seconds < 100 ? `${seconds.toFixed(1)}s` : '99s+';
+};
 
 const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   const { t } = useTranslation();
@@ -38,14 +45,20 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   const fontSize = useSettingsStore((state) => state.fontSize);
   const server = useSettingsStore((state) => state.server);
   const networkName = useSettingsStore((state) => state.networkName);
+  // ISUPPORT NETWORK once connected, else the network picked in the wizard
+  const network = networkName ?? server?.network;
+  const networkIcon = network !== undefined && Object.hasOwn(serverIcons, network) ? serverIcons[network] : undefined;
+  const lagMs = useSettingsStore((state) => state.lagMs);
+  const showLag = useSettingsStore((state) => state.showLag);
   const openChannelsShort = useChannelsStore((state) => state.openChannelsShortList);
   const fontSizeClass = fontSizeClasses[fontSize];
 
-  const { isChannelsDrawerOpen, setChannelsDrawerStatus } = useChannelsDrawer();
+  const { isChannelsDrawerOpen, toggleChannelsDrawer } = useChannelsDrawer();
 
   const isChannelListLoadingFinished = useChannelListStore((state) => state.finished);
+  const channelListRefusal = useChannelListStore((state) => state.refusal);
 
-  const channelsList = useMemo(() => (isChannelListLoadingFinished ? (getChannelListSortedByUsers() ?? []) : []), [isChannelListLoadingFinished]);
+  const channelsList = useMemo(() => (isChannelListLoadingFinished ? getChannelListSortedByUsers() : []), [isChannelListLoadingFinished]);
 
   const [showRemoveChannelIcon, setShowRemoveChannelIcon] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -54,7 +67,6 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
 
   const groupedChannels = useMemo(() => {
     const groups: { category: ChannelCategory; label: string; channels: Channel[] }[] = [];
-    const categoryOrder: ChannelCategory[] = [ChannelCategory.status, ChannelCategory.debug, ChannelCategory.channel, ChannelCategory.priv, ChannelCategory.dcc];
     const labelKeys: Record<ChannelCategory, string> = {
       [ChannelCategory.status]: '',
       [ChannelCategory.debug]: '',
@@ -63,13 +75,12 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       [ChannelCategory.dcc]: 'dcc.categoryChats',
     };
 
-    for (const cat of categoryOrder) {
+    for (const cat of CHANNEL_CATEGORY_ORDER) {
       const channels = openChannelsShort.filter((ch) => ch.category === cat);
       if (channels.length > 0) {
         groups.push({ category: cat, label: labelKeys[cat], channels });
       }
     }
-    // Always include the "Channels" group so the join button is accessible
     if (!groups.some((g) => g.category === ChannelCategory.channel)) {
       const insertIdx = groups.findIndex((g) => g.category === ChannelCategory.priv);
       groups.splice(insertIdx === -1 ? groups.length : insertIdx, 0, { category: ChannelCategory.channel, label: labelKeys[ChannelCategory.channel], channels: [] });
@@ -86,14 +97,18 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   };
 
   const handleRemoveChannel = (channel: Channel): void => {
-    if (channel.category === ChannelCategory.priv) {
+    // Only local state: no PART to wait for
+    if (channel.category === ChannelCategory.priv || !isConnected) {
+      if (channel.category === ChannelCategory.priv) {
+        unsubscribeDmPresence(channel.name);
+      }
       setRemoveChannel(channel.name);
 
-      // Don't leave the main view pointing at the removed window
-      if (getCurrentChannelName() === channel.name) {
+      if (isSameName(getCurrentChannelName(), channel.name)) {
         setCurrentChannelName(STATUS_CHANNEL, ChannelCategory.status);
       }
     } else {
+      // The row is removed when the server echoes the PART (kernel's onPart)
       ircPartChannel(channel.name);
     }
   };
@@ -105,25 +120,11 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   };
 
   const handleListItemClick = (channel: Channel): void => {
+    // Touch has no hover to reveal the close icon
+    setShowRemoveChannelIcon(channel.name);
     setCurrentChannelName(channel.name, channel.category);
-    // Close drawer on mobile/tablet (below lg breakpoint)
     if (globalThis.matchMedia?.('(max-width: 1023px)').matches) {
-      setChannelsDrawerStatus();
-    }
-  };
-
-  const getChannelIcon = (category: ChannelCategory | undefined) => {
-    switch (category) {
-      case 'channel':
-        return <Hash className="h-4 w-4" />;
-      case 'priv':
-        return <User className="h-4 w-4" />;
-      case 'status':
-        return <Home className="h-4 w-4" />;
-      case 'debug':
-        return <Wrench className="h-4 w-4" />;
-      default:
-        return <Hash className="h-4 w-4" />;
+      toggleChannelsDrawer();
     }
   };
 
@@ -132,8 +133,8 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       data-testid="channels-sidebar"
       aria-label={t('main.channels.title')}
       className={cn(
-        'border-r border-border overflow-y-auto bg-background pt-safe pl-safe',
-        !isChannelsDrawerOpen && 'hidden lg:block',
+        'flex flex-col border-r border-border overflow-y-auto bg-background pt-safe pl-safe',
+        !isChannelsDrawerOpen && 'hidden lg:flex',
         isChannelsDrawerOpen && 'absolute left-0 top-0 bottom-0 z-20 lg:relative lg:z-auto',
       )}
       style={{
@@ -141,23 +142,40 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
         minWidth: `${defaultChannelsWidth}px`,
       }}
     >
-      <div>
+      <div className="flex-1">
           <div className="flex items-center justify-between px-4 h-12 border-b border-border">
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-              {(() => {
-                const iconKey = networkName ?? server?.network;
-                return iconKey && iconKey in serverIcons ? (
-                  <span
-                    className="h-5 w-5 flex-shrink-0"
-                    aria-hidden="true"
-                    dangerouslySetInnerHTML={{ __html: serverIcons[iconKey] as string }}
-                  />
-                ) : null;
-              })()}
-              <h3 className={`${fontSizeClass} font-semibold truncate`}>{networkName ?? server?.network ?? t('main.channels.title')}</h3>
+              {networkIcon !== undefined && (
+                <span
+                  className="h-5 w-5 flex-shrink-0"
+                  aria-hidden="true"
+                  dangerouslySetInnerHTML={{ __html: networkIcon }}
+                />
+              )}
+              <h3 className={`${fontSizeClass} font-semibold truncate`}>{network ?? t('main.channels.title')}</h3>
             </div>
+            {isConnected && showLag && lagMs !== undefined && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      data-testid="lag-indicator"
+                      className={cn(
+                        'ml-1.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
+                        lagMs < 150 && 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-400',
+                        lagMs >= 150 && lagMs < 400 && 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-400',
+                        lagMs >= 400 && 'bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-400',
+                      )}
+                    >
+                      {formatLagMs(lagMs)}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('main.channels.lag', { ms: lagMs })}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
             {isChannelsDrawerOpen && (
-              <Button variant="ghost" onClick={setChannelsDrawerStatus} className="h-8 w-8 p-0 lg:hidden flex-shrink-0" aria-label={t('main.channels.closeDrawer')}>
+              <Button variant="ghost" onClick={toggleChannelsDrawer} className="h-8 w-8 p-0 lg:hidden flex-shrink-0" aria-label={t('main.channels.closeDrawer')}>
                 <X className="h-4 w-4" />
               </Button>
             )}
@@ -204,50 +222,67 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                     onMouseLeave={() => {
                       handleHover(channel.name, false);
                     }}
-                    className="relative"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                    }}
+                    className="relative select-none [-webkit-touch-callout:none]"
                   >
-                    <button
-                      aria-label={channel.name}
-                      aria-current={currentChannelName === channel.name ? 'page' : undefined}
-                      onClick={() => {
-                        handleListItemClick(channel);
-                      }}
-                      className={cn(
-                        `w-full flex items-center gap-2 px-4 py-2 text-left ${fontSizeClass} hover:bg-muted`,
-                        currentChannelName === channel.name && 'bg-muted',
-                      )}
-                    >
-                      <span className="min-w-7.5 flex items-center justify-center">
-                        {channel.avatar ? (
-                          <Avatar
-                            src={channel.avatar}
-                            alt={channel.name}
-                            fallbackLetter={channel.name.substring(1, 2).toUpperCase()}
-                            className="h-4 w-4"
-                          />
-                        ) : (
-                          getChannelIcon(channel.category)
-                        )}
-                      </span>
-                      <span className="flex-1">{channel.displayName || channel.name}</span>
-                    </button>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            aria-label={channel.name}
+                            aria-current={isSameName(currentChannelName, channel.name) ? 'page' : undefined}
+                            onClick={() => {
+                              handleListItemClick(channel);
+                            }}
+                            className={cn(
+                              `w-full flex items-center gap-2 pl-4 pr-10 py-2 text-left ${fontSizeClass} hover:bg-muted`,
+                              isSameName(currentChannelName, channel.name) && 'bg-muted',
+                            )}
+                          >
+                            <span className="min-w-7.5 flex items-center justify-center">
+                              <span className="relative inline-flex h-4 w-4">
+                                {channel.avatar ? (
+                                  <Avatar
+                                    src={channel.avatar}
+                                    alt={channel.name}
+                                    fallback={channel.name.substring(1, 2).toUpperCase()}
+                                    className="h-4 w-4"
+                                  />
+                                ) : (
+                                  <ChannelIcon category={channel.category} />
+                                )}
+                                {channel.category === ChannelCategory.priv && (
+                                  <DmPresenceDot nick={channel.name} className="absolute -bottom-0.5 -right-0.5 ring-2 ring-background" />
+                                )}
+                              </span>
+                            </span>
+                            <span className="flex-1 min-w-0 flex items-center gap-1.5">
+                              <span className="truncate">{channel.displayName || channel.name}</span>
+                            </span>
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{channel.displayName || channel.name}</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                     <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                       {![DEBUG_CHANNEL, STATUS_CHANNEL].includes(channel.name) && (
                         <>
                           {showRemoveChannelIcon !== channel.name && channel.unReadMessages > 0 && (
-                            <Badge variant={channel.hasMention ? 'destructive' : 'default'} className="h-5 min-w-5 flex items-center justify-center text-xs" aria-label={channel.hasMention ? t('main.channels.unreadMentions', { count: channel.unReadMessages }) : t('main.channels.unreadCount', { count: channel.unReadMessages })}>{channel.unReadMessages > 99 ? '99+' : channel.unReadMessages}</Badge>
+                            <UnreadBadge channel={channel} />
                           )}
-                          {(channel.category === ChannelCategory.channel || channel.category === ChannelCategory.priv) && showRemoveChannelIcon === channel.name && isConnected && (
+                          {(channel.category === ChannelCategory.channel || channel.category === ChannelCategory.priv) && showRemoveChannelIcon === channel.name && (
                             <Button
                               variant="ghost"
                               size="icon"
                               aria-label={t('main.channels.leave', { channel: channel.name })}
-                              className="h-8 w-8"
+                              className="h-7 w-7 rounded-full bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
                               onClick={() => {
                                 handleRemoveChannel(channel);
                               }}
                             >
-                              <X className="h-4 w-4" />
+                              <X className="h-3.5 w-3.5" />
                             </Button>
                           )}
                         </>
@@ -261,12 +296,14 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
             <DccTransfers fontSizeClass={fontSizeClass} />
           </div>
         </div>
+      <AppVersion />
       <DccOfferDialog />
       <ChannelListDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         channelList={channelsList}
         isLoading={!isChannelListLoadingFinished}
+        refusal={channelListRefusal}
         onJoin={handleJoinChannels}
         excludeChannels={openChannelNames}
       />

@@ -35,8 +35,9 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
     { label: t('contextmenu.input.cut'), action: onCut, disabled: !hasSelection },
     { label: t('contextmenu.input.copy'), action: onCopy, disabled: !hasSelection },
     { label: t('contextmenu.input.paste'), action: onPaste, disabled: !canPaste },
-    { label: t('contextmenu.input.selectAll'), action: onSelectAll, disabled: !hasContent || allSelected },
+    { label: t('contextmenu.input.selectAll'), action: onSelectAll, disabled: !hasContent || allSelected, separatorBefore: true },
   ];
+  const navigableIndices = items.map((_, i) => i).filter((i) => !items[i]?.disabled);
 
   const focusItem = useCallback((index: number) => {
     itemRefs.current[index]?.focus();
@@ -45,9 +46,7 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
   useEffect(() => {
     if (contextMenuPosition === null) { return; }
 
-    // Focus the menu container (not an item) on open, so no item appears
-    // pre-selected/highlighted — matching native context menus. Arrow keys
-    // move focus into the items from here.
+    // Focus the container, not an item, so nothing looks pre-selected (like native menus)
     requestAnimationFrame(() => menuRef.current?.focus());
 
     const handleClickOutside = (e: MouseEvent): void => {
@@ -75,11 +74,8 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
     action();
   };
 
-  // Keydown while the menu container itself is focused (before focus has
-  // entered any item): arrow/Home/End move into the first or last enabled item.
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget) { return; }
-    const navigableIndices = items.map((_, i) => i).filter((i) => !items[i]?.disabled);
     if (navigableIndices.length === 0) { return; }
 
     switch (e.key) {
@@ -97,7 +93,6 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
   };
 
   const handleItemKeyDown = (e: React.KeyboardEvent, index: number) => {
-    const navigableIndices = items.map((_, i) => i).filter((i) => !items[i]?.disabled);
     if (navigableIndices.length === 0) { return; }
 
     const moveFocus = (targetIdx: number | undefined) => {
@@ -140,7 +135,7 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
   };
 
   const itemClass = (disabled: boolean) =>
-    `px-3 py-1.5 text-sm rounded-sm cursor-default select-none outline-none ${
+    `px-3 py-1.5 text-sm rounded-sm cursor-default select-none outline-hidden ${
       disabled
         ? 'opacity-50 pointer-events-none'
         : 'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground'
@@ -153,12 +148,12 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
       tabIndex={-1}
       onMouseDown={(e) => e.preventDefault()}
       onKeyDown={handleMenuKeyDown}
-      className="fixed z-100 min-w-32 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none"
+      className="fixed z-100 min-w-32 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-hidden"
       style={{ left: `${clamped.x}px`, top: `${clamped.y}px` }}
     >
       {items.map((item, index) => (
         <div key={item.label}>
-          {index === 3 && <div className="-mx-1 my-1 h-px bg-muted" />}
+          {item.separatorBefore && <div className="-mx-1 my-1 h-px bg-muted" />}
           <div
             ref={(el) => { itemRefs.current[index] = el; }}
             role="menuitem"

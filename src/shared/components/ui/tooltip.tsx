@@ -7,9 +7,39 @@ import { cn } from "@shared/lib/utils"
 
 const TooltipProvider = TooltipPrimitive.Provider
 
-const Tooltip = TooltipPrimitive.Root
+// Radix keeps a tooltip open while the pointer rests on the trigger, e.g. a just-clicked channel
+const TOOLTIP_AUTO_CLOSE_MS = 10000
 
-const TooltipTrigger = TooltipPrimitive.Trigger
+type TooltipProps = Omit<TooltipPrimitive.TooltipProps, "open" | "defaultOpen" | "onOpenChange">
+
+function Tooltip(props: TooltipProps) {
+  const [open, setOpen] = React.useState(false)
+
+  React.useEffect(() => {
+    if (!open) return
+    const timer = setTimeout(() => setOpen(false), TOOLTIP_AUTO_CLOSE_MS)
+    return () => clearTimeout(timer)
+  }, [open])
+
+  return <TooltipPrimitive.Root {...props} open={open} onOpenChange={setOpen} />
+}
+
+// Radix opens on any focus not started by a pointer press, including the focus the browser hands back to
+// a clicked trigger when the window is restored; only keyboard (focus-visible) focus should open it
+const TooltipTrigger = React.forwardRef<
+  React.ComponentRef<typeof TooltipPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
+>(({ onFocus, ...props }, ref) => (
+  <TooltipPrimitive.Trigger
+    ref={ref}
+    onFocus={(event) => {
+      onFocus?.(event)
+      if (!event.currentTarget.matches(":focus-visible")) event.preventDefault()
+    }}
+    {...props}
+  />
+))
+TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName
 
 const TooltipContent = React.forwardRef<
   React.ComponentRef<typeof TooltipPrimitive.Content>,

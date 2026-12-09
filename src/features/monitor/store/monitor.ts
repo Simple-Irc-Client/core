@@ -1,42 +1,35 @@
-/**
- * IRCv3 MONITOR Store
- * https://ircv3.net/specs/extensions/monitor.html
- *
- * MONITOR allows clients to track the online status of other users
- * without the overhead of ISON polling.
- */
+// https://ircv3.net/specs/extensions/monitor.html
 
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
+import { getCaseMapping } from '@features/settings/store/settings';
+import { foldName } from '@shared/lib/caseMapping';
 
 export interface MonitoredUser {
   nick: string;
   online: boolean;
-  /** Full user string when online (nick!user@host) */
+  /** nick!user@host, when online */
   userString?: string;
-  /** Last time status changed */
   lastUpdate: number;
 }
 
 interface MonitorStore {
-  /** Users being monitored */
   monitoredUsers: Map<string, MonitoredUser>;
 
-  /** Add nick to monitor list */
   addMonitoredNick: (nick: string) => void;
-  /** Add multiple nicks to monitor list (existing entries keep their status) */
+  /** Existing entries keep their status */
   addMonitoredNicks: (nicks: string[]) => void;
-  /** Remove nick from monitor list */
   removeMonitoredNick: (nick: string) => void;
-  /** Set online status of a monitored nick */
+  /** Keeps the known status, e.g. after NICK */
+  renameMonitoredNick: (oldNick: string, newNick: string) => void;
   setOnlineStatus: (nick: string, online: boolean, userString?: string) => void;
-  /** Set multiple nicks online at once */
   setMultipleOnline: (nicks: string[], userStrings?: string[]) => void;
-  /** Set multiple nicks offline at once */
   setMultipleOffline: (nicks: string[]) => void;
-  /** Clear all monitored users */
   clearAll: () => void;
 }
+
+/** Map key for a nick, folded per the server's CASEMAPPING */
+export const monitorKey = (nick: string): string => foldName(nick, getCaseMapping());
 
 export const useMonitorStore = create<MonitorStore>()(
   devtools((set) => ({
@@ -45,8 +38,8 @@ export const useMonitorStore = create<MonitorStore>()(
     addMonitoredNick: (nick: string): void => {
       set((state) => {
         const newMap = new Map(state.monitoredUsers);
-        if (!newMap.has(nick.toLowerCase())) {
-          newMap.set(nick.toLowerCase(), {
+        if (!newMap.has(monitorKey(nick))) {
+          newMap.set(monitorKey(nick), {
             nick,
             online: false,
             lastUpdate: Date.now(),
@@ -60,8 +53,8 @@ export const useMonitorStore = create<MonitorStore>()(
       set((state) => {
         const newMap = new Map(state.monitoredUsers);
         for (const nick of nicks) {
-          if (!newMap.has(nick.toLowerCase())) {
-            newMap.set(nick.toLowerCase(), {
+          if (!newMap.has(monitorKey(nick))) {
+            newMap.set(monitorKey(nick), {
               nick,
               online: false,
               lastUpdate: Date.now(),
@@ -75,7 +68,21 @@ export const useMonitorStore = create<MonitorStore>()(
     removeMonitoredNick: (nick: string): void => {
       set((state) => {
         const newMap = new Map(state.monitoredUsers);
-        newMap.delete(nick.toLowerCase());
+        newMap.delete(monitorKey(nick));
+        return { monitoredUsers: newMap };
+      });
+    },
+
+    renameMonitoredNick: (oldNick: string, newNick: string): void => {
+      set((state) => {
+        const oldKey = monitorKey(oldNick);
+        const existing = state.monitoredUsers.get(oldKey);
+        if (!existing) {
+          return state;
+        }
+        const newMap = new Map(state.monitoredUsers);
+        newMap.delete(oldKey);
+        newMap.set(monitorKey(newNick), { ...existing, nick: newNick, lastUpdate: Date.now() });
         return { monitoredUsers: newMap };
       });
     },
@@ -83,17 +90,16 @@ export const useMonitorStore = create<MonitorStore>()(
     setOnlineStatus: (nick: string, online: boolean, userString?: string): void => {
       set((state) => {
         const newMap = new Map(state.monitoredUsers);
-        const existing = newMap.get(nick.toLowerCase());
+        const existing = newMap.get(monitorKey(nick));
         if (existing) {
-          newMap.set(nick.toLowerCase(), {
+          newMap.set(monitorKey(nick), {
             ...existing,
             online,
             userString: online ? userString : undefined,
             lastUpdate: Date.now(),
           });
         } else {
-          // Add if not exists
-          newMap.set(nick.toLowerCase(), {
+          newMap.set(monitorKey(nick), {
             nick,
             online,
             userString: online ? userString : undefined,
@@ -109,16 +115,16 @@ export const useMonitorStore = create<MonitorStore>()(
         const newMap = new Map(state.monitoredUsers);
         nicks.forEach((nick, index) => {
           const userString = userStrings?.[index];
-          const existing = newMap.get(nick.toLowerCase());
+          const existing = newMap.get(monitorKey(nick));
           if (existing) {
-            newMap.set(nick.toLowerCase(), {
+            newMap.set(monitorKey(nick), {
               ...existing,
               online: true,
               userString,
               lastUpdate: Date.now(),
             });
           } else {
-            newMap.set(nick.toLowerCase(), {
+            newMap.set(monitorKey(nick), {
               nick,
               online: true,
               userString,
@@ -134,9 +140,9 @@ export const useMonitorStore = create<MonitorStore>()(
       set((state) => {
         const newMap = new Map(state.monitoredUsers);
         nicks.forEach((nick) => {
-          const existing = newMap.get(nick.toLowerCase());
+          const existing = newMap.get(monitorKey(nick));
           if (existing) {
-            newMap.set(nick.toLowerCase(), {
+            newMap.set(monitorKey(nick), {
               ...existing,
               online: false,
               userString: undefined,
@@ -154,7 +160,6 @@ export const useMonitorStore = create<MonitorStore>()(
   })),
 );
 
-// Helper functions for external use
 
 export const addMonitoredNick = (nick: string): void => {
   useMonitorStore.getState().addMonitoredNick(nick);
@@ -166,6 +171,10 @@ export const addMonitoredNicks = (nicks: string[]): void => {
 
 export const removeMonitoredNick = (nick: string): void => {
   useMonitorStore.getState().removeMonitoredNick(nick);
+};
+
+export const renameMonitoredNick = (oldNick: string, newNick: string): void => {
+  useMonitorStore.getState().renameMonitoredNick(oldNick, newNick);
 };
 
 export const setMonitorOnline = (nick: string, userString?: string): void => {
@@ -197,11 +206,11 @@ export const getOfflineMonitoredUsers = (): MonitoredUser[] => {
 };
 
 export const isNickMonitored = (nick: string): boolean => {
-  return useMonitorStore.getState().monitoredUsers.has(nick.toLowerCase());
+  return useMonitorStore.getState().monitoredUsers.has(monitorKey(nick));
 };
 
 export const isNickOnline = (nick: string): boolean => {
-  return useMonitorStore.getState().monitoredUsers.get(nick.toLowerCase())?.online ?? false;
+  return useMonitorStore.getState().monitoredUsers.get(monitorKey(nick))?.online ?? false;
 };
 
 export const clearMonitorList = (): void => {

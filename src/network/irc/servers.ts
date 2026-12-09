@@ -1,6 +1,16 @@
 export type ConnectionType = 'backend' | 'websocket';
 
+/** An account on a bouncer (soju.im/bouncer-networks), logged into with SASL */
+export interface BouncerLogin {
+  account: string;
+  /** Encrypted at rest, as the NickServ password is */
+  encryptedPassword: string;
+  /** The bouncer network this server connects to; none until the user picks one */
+  networkId?: string;
+}
+
 export interface Server {
+  bouncer?: BouncerLogin;
   command?: string;
   connectionType?: ConnectionType;
   default: number;
@@ -44,6 +54,14 @@ export const servers: Server[] = [
     flags: 19,
     network: '2ch',
     servers: ['irc.2ch.sc', 'irc.nurs.or.jp', 'irc.juggler.jp'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'Abjects',
+    servers: ['irc.abjects.net'],
+    tls: true,
   },
   {
     default: 0,
@@ -92,6 +110,13 @@ export const servers: Server[] = [
     default: 0,
     encoding: 'utf8',
     flags: 19,
+    network: 'AyoChat',
+    servers: ['irc.ayochat.or.id'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
     network: 'AzzurraNet',
     servers: ['irc.azzurra.org'],
   },
@@ -110,6 +135,14 @@ export const servers: Server[] = [
     loginType: 6,
     network: 'Canternet',
     servers: ['irc.canternet.org'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'Chaat',
+    servers: ['irc.chaat.fr'],
+    tls: true,
   },
   {
     default: 0,
@@ -151,6 +184,13 @@ export const servers: Server[] = [
     default: 0,
     encoding: 'utf8',
     flags: 19,
+    network: 'Chatzona',
+    servers: ['irc.chatzona.org'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
     network: 'Criten',
     servers: ['irc.criten.net'],
   },
@@ -180,9 +220,25 @@ export const servers: Server[] = [
   {
     default: 0,
     encoding: 'utf8',
+    flags: 23,
+    network: 'darkscience',
+    servers: ['irc.darkscience.net'],
+    tls: true,
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
     flags: 19,
     network: 'DeltaAnime',
     servers: ['irc.deltaanime.net'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'EfesNet',
+    servers: ['irc.efes.net'],
+    tls: true,
   },
   {
     default: 0,
@@ -260,6 +316,13 @@ export const servers: Server[] = [
     default: 0,
     encoding: 'utf8',
     flags: 19,
+    network: 'EvoChat',
+    servers: ['irc.evochat.id'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
     network: 'FDFNet',
     servers: ['irc.fdfnet.net'],
   },
@@ -332,6 +395,21 @@ export const servers: Server[] = [
     default: 0,
     encoding: 'utf8',
     flags: 19,
+    network: 'GlobalIRC.it',
+    servers: ['irc.globalirc.it'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'hackint',
+    servers: ['irc.hackint.org'],
+    tls: true,
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
     network: 'Hashmark',
     servers: ['irc.hashmark.net'],
   },
@@ -357,6 +435,13 @@ export const servers: Server[] = [
     loginType: 6,
     network: 'Interlinked',
     servers: ['irc.interlinked.me'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
+    network: 'IRC-Hispano',
+    servers: ['irc.irc-hispano.org'],
   },
   {
     default: 0,
@@ -393,6 +478,14 @@ export const servers: Server[] = [
     flags: 19,
     network: 'iZ-smart.net',
     servers: ['irc.iz-smart.net'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'KampungChat',
+    servers: ['irc.kampungchat.org'],
+    tls: true,
   },
   {
     default: 0,
@@ -491,6 +584,21 @@ export const servers: Server[] = [
   {
     default: 0,
     encoding: 'utf8',
+    flags: 23,
+    network: 'P2P-NET',
+    servers: ['irc.p2p-network.net'],
+    tls: true,
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
+    network: 'pinoyIRC',
+    servers: ['irc.pinoyirc.com'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
     flags: 95,
     network: 'PIRC.PL',
     servers: ['irc.pirc.pl'],
@@ -502,6 +610,14 @@ export const servers: Server[] = [
     loginType: 6,
     network: 'PonyChat',
     servers: ['irc.ponychat.net'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
+    network: 'PTirc',
+    servers: ['irc.ptirc.org'],
+    tls: true,
   },
   {
     default: 0,
@@ -552,6 +668,13 @@ export const servers: Server[] = [
     flags: 19,
     network: 'Serenity-IRC',
     servers: ['irc.serenity-irc.net'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
+    network: 'SkyChatz',
+    servers: ['irc.skychatz.org'],
   },
   {
     default: 0,
@@ -646,8 +769,23 @@ export const servers: Server[] = [
     default: 0,
     encoding: 'utf8',
     flags: 23,
+    network: 'tilde.chat',
+    servers: ['irc.tilde.chat'],
+    tls: true,
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 23,
     network: 'TURLINet',
     servers: ['irc.servx.ru'],
+  },
+  {
+    default: 0,
+    encoding: 'utf8',
+    flags: 19,
+    network: 'UnderChat',
+    servers: ['irc.underchat.org'],
   },
   {
     command: 'MSG x@channels.undernet.org login %u %p',

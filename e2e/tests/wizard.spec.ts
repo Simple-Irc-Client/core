@@ -1,9 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { getServerPassword } from '../helpers';
+import { fillTestServer, getServerPassword, skipBouncerAccount, testServerAddress, testTag } from '../helpers';
+import { APP_PORT, GATEWAY_APP_PORT } from '../global-setup';
 
-const ERGO_HOST = 'localhost';
-const ERGO_WSS_PORT = '8097';
 
 /** Fill in nick step and advance to the server step. */
 const fillNickStep = async (page: Page, nick: string): Promise<void> => {
@@ -11,39 +10,87 @@ const fillNickStep = async (page: Page, nick: string): Promise<void> => {
   await page.getByRole('button', { name: 'Next' }).click();
 };
 
-/** Fill in server step with the local ergo WSS server and click Next. */
+/** Fill in server step with the project's test server and click Next. */
 const fillServerStepAndConnect = async (page: Page): Promise<void> => {
-  await page.getByLabel('Server address').fill(ERGO_HOST);
-  await page.getByLabel('Port').clear();
-  await page.getByLabel('Port').fill(ERGO_WSS_PORT);
-  await page.getByRole('button', { name: 'WebSocket' }).click();
+  await fillTestServer(page);
   await page.getByLabel('Server password').fill(getServerPassword());
   await page.getByRole('button', { name: 'Next' }).click();
+  await skipBouncerAccount(page);
+};
+
+// The dev servers' own sockets (HMR) are left alone: disturbing them reloads the page
+const APP_PORTS = new Set([String(APP_PORT), String(GATEWAY_APP_PORT)]);
+
+/**
+ * Holds the IRC server's lines back until the returned function releases them, so the wizard stays on
+ * "Connecting to server" for as long as the test looks at it instead of passing it before the test can.
+ */
+const holdServerLines = async (page: Page): Promise<() => void> => {
+  let isHeld = true;
+  const heldSends: (() => void)[] = [];
+  await page.routeWebSocket((url) => !APP_PORTS.has(url.port), (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (isHeld) {
+        heldSends.push(() => socket.send(message));
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  return () => {
+    isHeld = false;
+    for (const send of heldSends.splice(0)) {
+      send();
+    }
+  };
+};
+
+/** The IRC connections the page opens, passed through to the server */
+const recordServerConnections = async (page: Page): Promise<string[]> => {
+  const opened: string[] = [];
+  await page.routeWebSocket((url) => !APP_PORTS.has(url.port), (socket) => {
+    opened.push(socket.url());
+    socket.connectToServer();
+  });
+  return opened;
+};
+
+/** The connections the page opens, closed at once: a test of a real network then never leaves this machine */
+const refuseConnections = async (page: Page): Promise<string[]> => {
+  const attempted: string[] = [];
+  await page.routeWebSocket(/.*/, (socket) => {
+    attempted.push(socket.url());
+    socket.close();
+  });
+  return attempted;
 };
 
 test.describe('Wizard', () => {
-  test.describe.configure({ mode: 'serial' });
-
   let bot: IrcClient;
+  let tag: string;
 
-  test.beforeAll(async () => {
-    bot = await createIrcClient('wizardbot');
-    await bot.join('#welcome');
-    await bot.setTopic('#welcome', 'Welcome to the test server!');
+  test.beforeEach(async () => {
+    tag = testTag(test.info());
+
+    bot = await createIrcClient(`wizardbot-${tag}`);
+    await bot.join(`#welcome-${tag}`);
+    await bot.setTopic(`#welcome-${tag}`, 'Welcome to the test server!');
   });
 
-  test.afterAll(() => {
+  test.afterEach(() => {
     bot?.disconnect();
   });
 
   test('completes full wizard flow and reaches main page', async ({ page }) => {
+    const releaseServerLines = await holdServerLines(page);
     await page.goto('/');
 
     // Step 1: Nick
     await expect(page.getByText('Hello')).toBeVisible();
     await expect(page.getByLabel('Enter your nickname')).toBeFocused();
 
-    await page.getByLabel('Enter your nickname').fill('wizard-tester');
+    await page.getByLabel('Enter your nickname').fill(`wizard-tester-${tag}`);
     await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
     await page.getByRole('button', { name: 'Next' }).click();
 
@@ -51,53 +98,66 @@ test.describe('Wizard', () => {
     await expect(page.getByText('Choose your server')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Libera.Chat' })).toBeVisible();
 
-    // Enter custom server
-    await page.getByLabel('Server address').fill('localhost');
-    await page.getByLabel('Port').clear();
-    await page.getByLabel('Port').fill('8097');
-
-    // Connection type selector appears for custom servers
+    // Enter custom server; the connection type selector appears for custom servers
+    await fillTestServer(page);
     await expect(page.getByText('Connection Type')).toBeVisible();
-    const wsButton = page.getByRole('button', { name: 'WebSocket' });
-    await wsButton.click();
-    await expect(wsButton).toHaveAttribute('aria-pressed', 'true');
+    const typeButton = page.getByRole('button', { name: testServerAddress().type });
+    await expect(typeButton).toHaveAttribute('aria-pressed', 'true');
 
     // Enter server password
     await page.getByLabel('Server password').fill(getServerPassword());
 
-    // Connect
     await page.getByRole('button', { name: 'Next' }).click();
+
+    // A custom server may be a bouncer: its account is asked for, and skipping it connects
+    await expect(page.getByRole('heading', { name: 'Bouncer account' })).toBeVisible();
+    await page.getByRole('button', { name: 'Skip' }).click();
 
     // Step 3: Loading
     await expect(page.getByText('Connecting to server')).toBeVisible();
+    releaseServerLines();
     await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
 
     // Step 4: Channels list
     await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('#welcome')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(`#welcome-${tag}`)).toBeVisible({ timeout: 10_000 });
 
     // Select and join (click the row to select it — it becomes a badge above the table)
-    await page.getByRole('button', { name: /welcome/ }).click();
+    await page.getByRole('button', { name: new RegExp(`^#welcome-${tag}`) }).click();
     await page.getByRole('button', { name: 'Next' }).click();
 
     // Main page
     await expect(page.locator('#message-input')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('button', { name: '#welcome', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `#welcome-${tag}`, exact: true })).toBeVisible();
+  });
+
+  test('returning to the tab on the bouncer step does not connect behind it, so Skip connects once', async ({ page }) => {
+    const serverConnections = await recordServerConnections(page);
+    await page.goto('/');
+    await fillNickStep(page, `bouncer-tab-${tag}`);
+    await fillTestServer(page);
+    await page.getByLabel('Server password').fill(getServerPassword());
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByRole('heading', { name: 'Bouncer account' })).toBeVisible();
+
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByRole('button', { name: 'Skip' }).click();
+
+    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    expect(serverConnections).toHaveLength(1);
   });
 
   test('saves nick and server settings for reconnecting', async ({ page }) => {
     await page.goto('/');
 
     // Complete wizard with specific nick
-    await page.getByLabel('Enter your nickname').fill('reconnect-tester');
+    await page.getByLabel('Enter your nickname').fill(`reconnect-tester-${tag}`);
     await page.getByRole('button', { name: 'Next' }).click();
 
-    await page.getByLabel('Server address').fill('localhost');
-    await page.getByLabel('Port').clear();
-    await page.getByLabel('Port').fill('8097');
-    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await fillTestServer(page);
     await page.getByLabel('Server password').fill(getServerPassword());
     await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
 
     // Wait for connection and skip channels
     await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 20_000 });
@@ -141,47 +201,17 @@ test.describe('Wizard', () => {
     await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
-  test('nick already in use shows error and Go Back button', async ({ page }) => {
-    // Bot is already connected with nick "wizardbot" (from beforeAll)
+  test('a nick already in use gives way to an alternative, and the wizard carries on', async ({ page }) => {
+    // The bot is connected with this nick
     await page.goto('/');
 
-    // Use the same nick that the bot already has
-    await fillNickStep(page, 'wizardbot');
+    await fillNickStep(page, `wizardbot-${tag}`);
     await fillServerStepAndConnect(page);
 
-    // Error message should appear with "Nickname is already in use"
-    await expect(page.getByText(/Failed to connect|Nickname is already in use|Disconnected/).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(/Nickname is already in use/i).first()).toBeVisible({ timeout: 5_000 });
-
-    // "Go Back" button should be visible
-    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
-  });
-
-  test('Go Back from nick-in-use error allows retry with different nick', async ({ page }) => {
-    await page.goto('/');
-
-    // Try with taken nick
-    await fillNickStep(page, 'wizardbot');
-    await fillServerStepAndConnect(page);
-
-    // Wait for error
-    await expect(page.getByText(/Failed to connect/).first()).toBeVisible({ timeout: 15_000 });
-
-    // Click Go Back
-    await page.getByRole('button', { name: 'Go Back' }).click();
-
-    // Should return to nick step
-    await expect(page.getByLabel('Enter your nickname')).toBeVisible({ timeout: 5_000 });
-
-    // Retry with a different nick
-    await fillNickStep(page, 'wizard-retry');
-    await fillServerStepAndConnect(page);
-
-    // Should connect successfully this time
     await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
-
-    // Channels step should appear
     await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeHidden();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('sic-settings') ?? '{}').state?.nick)).toBe(`wizardbot-${tag}_`);
   });
 
   test('wrong server address shows disconnected and Go Back button', async ({ page }) => {
@@ -195,12 +225,48 @@ test.describe('Wizard', () => {
     await page.getByLabel('Port').fill('19999'); // nothing listening here
     await page.getByRole('button', { name: 'WebSocket' }).click();
     await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
 
     // Should show disconnected/error state since the server doesn't exist
     await expect(page.getByText(/Disconnected|Failed to connect|Something went wrong/).first()).toBeVisible({ timeout: 30_000 });
 
     // "Go Back" button should be visible
     await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
+  });
+
+  test('a custom IPv6 WebSocket server is dialled at its bracketed address', async ({ page }) => {
+    const attempted = await refuseConnections(page);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `ipv6-${tag}`);
+    await page.getByLabel('Server address').fill('2a05:b0c6:5006:b75c::17');
+    await page.getByLabel('Port').clear();
+    await page.getByLabel('Port').fill('48000');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 15_000 });
+    expect(attempted).toContain('wss://[2a05:b0c6:5006:b75c::17]:48000/');
+    expect(pageErrors).toHaveLength(0);
+  });
+
+  test('a server address the browser cannot dial shows disconnected and Go Back button', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto('/');
+
+    await fillNickStep(page, `invalid-url-${tag}`);
+    await page.getByLabel('Server address').fill('irc%example.com');
+    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
+
+    await expect(page.getByText('Disconnected')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible();
+    expect(pageErrors).toHaveLength(0);
   });
 
   test('Go Back from failed connection returns to nick step', async ({ page }) => {
@@ -214,6 +280,7 @@ test.describe('Wizard', () => {
     await page.getByLabel('Port').fill('19999');
     await page.getByRole('button', { name: 'WebSocket' }).click();
     await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
 
     // Wait for error
     await expect(page.getByText(/Disconnected|Failed to connect|Something went wrong/).first()).toBeVisible({ timeout: 30_000 });
@@ -234,12 +301,10 @@ test.describe('Wizard', () => {
     await fillNickStep(page, 'wrong-pass');
 
     // Enter the correct server but wrong password
-    await page.getByLabel('Server address').fill(ERGO_HOST);
-    await page.getByLabel('Port').clear();
-    await page.getByLabel('Port').fill(ERGO_WSS_PORT);
-    await page.getByRole('button', { name: 'WebSocket' }).click();
+    await fillTestServer(page);
     await page.getByLabel('Server password').fill('incorrect-password');
     await page.getByRole('button', { name: 'Next' }).click();
+    await skipBouncerAccount(page);
 
     // Should show error about password mismatch
     await expect(page.getByText(/Failed to connect|Disconnected/).first()).toBeVisible({ timeout: 15_000 });
@@ -247,6 +312,7 @@ test.describe('Wizard', () => {
   });
 
   test('known server param shows info banner and skips server step', async ({ page }) => {
+    const attempted = await refuseConnections(page);
     await page.goto('/?server=Libera.Chat');
 
     // Nick step should show the blue info banner with known server name
@@ -257,13 +323,14 @@ test.describe('Wizard', () => {
     await page.getByLabel('Enter your nickname').fill('param-known');
     await page.getByRole('button', { name: 'Next' }).click();
 
-    // Should skip the server step — verify by checking loading/error state appears
-    // (the connection may succeed or fail, but the server step must be skipped)
+    // Straight to connecting to Libera.Chat, without the server step
     await expect(page.getByText('Choose your server')).not.toBeVisible();
-    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 15_000 });
+    expect(attempted.some((url) => url.includes('irc.libera.chat'))).toBe(true);
   });
 
   test('custom server param shows warning banner and skips server step', async ({ page }) => {
+    const attempted = await refuseConnections(page);
     await page.goto('/?server=irc.example.com');
 
     // Nick step should show the yellow warning banner with the custom server
@@ -274,9 +341,10 @@ test.describe('Wizard', () => {
     await page.getByLabel('Enter your nickname').fill('param-custom');
     await page.getByRole('button', { name: 'Next' }).click();
 
-    // Should skip the server step — verify by checking loading/error state appears
+    // Straight to connecting to that server, without the server step
     await expect(page.getByText('Choose your server')).not.toBeVisible();
-    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Go Back' })).toBeVisible({ timeout: 15_000 });
+    expect(attempted.some((url) => url.includes('irc.example.com'))).toBe(true);
   });
 
   test('custom server param with port is displayed correctly', async ({ page }) => {

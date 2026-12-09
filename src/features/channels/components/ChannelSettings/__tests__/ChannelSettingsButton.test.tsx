@@ -33,7 +33,7 @@ vi.mock('@shared/components/ui/tabs', () => ({
 }));
 
 vi.mock('@/network/irc/network', () => ({
-  ircSendRawMessage: vi.fn(),
+  ircSendCommand: vi.fn(),
   ircRequestMetadataList: vi.fn(),
 }));
 
@@ -78,6 +78,7 @@ vi.mock('@features/settings/store/settings', () => ({
   useSettingsStore: vi.fn((selector) =>
     selector({
       channelModes: { A: ['b', 'e', 'I'], B: ['k'], C: ['l'], D: ['n', 't', 'i', 'm', 's', 'p'] },
+      supportedOptions: [],
       userModes: [
         { symbol: '~', flag: 'q' },
         { symbol: '&', flag: 'a' },

@@ -1,25 +1,28 @@
 import { test, expect } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard } from '../helpers';
+import { connectViaWizard, testTag } from '../helpers';
 
 let bot: IrcClient;
+let tag: string;
+let channel: string;
 
-test.beforeAll(async () => {
-  bot = await createIrcClient('joinbot');
-  await bot.join('#joinable');
-  await bot.setTopic('#joinable', 'Come join us');
+test.beforeEach(async () => {
+  tag = testTag(test.info());
+  channel = `#joinable-${tag}`;
+
+  bot = await createIrcClient(`joinbot-${tag}`);
+  await bot.join(channel);
+  await bot.setTopic(channel, 'Come join us');
 });
 
-test.afterAll(() => {
+test.afterEach(() => {
   bot.disconnect();
 });
 
 test.describe('Join channel button', () => {
-  test.describe.configure({ mode: 'serial' });
-
   test('join button opens channel list dialog', async ({ page }) => {
     await page.goto('/');
-    await connectViaWizard(page, 'join-tester');
+    await connectViaWizard(page, `join-tester-${tag}`);
 
     // The join channel button should be visible in the sidebar
     const channelNav = page.getByTestId('channels-sidebar');
@@ -37,7 +40,7 @@ test.describe('Join channel button', () => {
 
   test('channel list dialog shows available channels', async ({ page }) => {
     await page.goto('/');
-    await connectViaWizard(page, 'list-tester');
+    await connectViaWizard(page, `list-tester-${tag}`);
 
     const channelNav = page.getByTestId('channels-sidebar');
     await channelNav.getByRole('button', { name: /join channel/i }).click();
@@ -45,12 +48,12 @@ test.describe('Join channel button', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
 
     // #joinable should appear in the list (bot created it)
-    await expect(page.getByText('#joinable')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(channel)).toBeVisible({ timeout: 10_000 });
   });
 
   test('selecting and joining a channel from dialog', async ({ page }) => {
     await page.goto('/');
-    await connectViaWizard(page, 'dialog-joiner');
+    await connectViaWizard(page, `dialog-joiner-${tag}`);
 
     const channelNav = page.getByTestId('channels-sidebar');
     await channelNav.getByRole('button', { name: /join channel/i }).click();
@@ -58,8 +61,8 @@ test.describe('Join channel button', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
 
     // Wait for channels to load and select #joinable
-    await expect(page.getByText('#joinable')).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: /joinable/ }).click();
+    await expect(page.getByText(channel)).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: new RegExp(channel) }).click();
 
     // Join button should be enabled now
     const dialogJoinButton = page.getByRole('dialog').getByRole('button', { name: 'Join', exact: true });
@@ -70,16 +73,17 @@ test.describe('Join channel button', () => {
     await expect(page.getByRole('dialog')).not.toBeVisible({ timeout: 5_000 });
 
     // Channel should appear in the sidebar
-    await expect(channelNav.getByRole('button', { name: '#joinable', exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(channelNav.getByRole('button', { name: channel, exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Click on it and verify topic
-    await channelNav.getByRole('button', { name: '#joinable', exact: true }).click();
+    await channelNav.getByRole('button', { name: channel, exact: true }).click();
     await expect(page.getByTestId('topic-display')).toHaveText('Come join us', { timeout: 5_000 });
   });
 
   test('already-joined channels are excluded from dialog', async ({ page }) => {
+    await bot.join(`#not-joined-${tag}`);
     await page.goto('/');
-    await connectViaWizard(page, 'exclude-tester', { channels: ['#joinable'] });
+    await connectViaWizard(page, `exclude-tester-${tag}`, { channels: [channel] });
 
     const channelNav = page.getByTestId('channels-sidebar');
 
@@ -87,16 +91,15 @@ test.describe('Join channel button', () => {
     await channelNav.getByRole('button', { name: /join channel/i }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
 
-    // #joinable should NOT appear since we already joined it
-    // Wait for list to load first
-    await new Promise((r) => setTimeout(r, 2000));
-    const rows = page.getByRole('dialog').getByRole('button', { name: /joinable/ });
+    // Once the list has loaded the channel we did not join, #joinable must not be in it
+    await expect(page.getByRole('dialog').getByRole('button', { name: new RegExp(`#not-joined-${tag}`) })).toBeVisible({ timeout: 10_000 });
+    const rows = page.getByRole('dialog').getByRole('button', { name: new RegExp(channel) });
     await expect(rows).toHaveCount(0);
   });
 
   test('cancel button closes dialog without joining', async ({ page }) => {
     await page.goto('/');
-    await connectViaWizard(page, 'cancel-tester');
+    await connectViaWizard(page, `cancel-tester-${tag}`);
 
     const channelNav = page.getByTestId('channels-sidebar');
     await channelNav.getByRole('button', { name: /join channel/i }).click();
