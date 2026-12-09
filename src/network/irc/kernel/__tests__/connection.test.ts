@@ -55,6 +55,17 @@ describe('kernel connection', () => {
     expect(calls.indexOf('PASS sekret')).toBeLessThan(calls.indexOf('NICK TestNick'));
   });
 
+  it('test connect loads the saved windows of the server it connects to', () => {
+    vi.spyOn(settingsFile, 'getCurrentNick').mockImplementation(() => 'TestNick');
+    vi.spyOn(settingsFile, 'getServer').mockImplementation(() => undefined);
+    vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
+    const mockLoadSavedChannels = vi.spyOn(channelsFile, 'loadSavedChannels').mockResolvedValue();
+
+    new Kernel({ type: 'connect' }).handle();
+
+    expect(mockLoadSavedChannels).toHaveBeenCalledOnce();
+  });
+
   describe('view on connect', () => {
     const stubConnect = () => {
       vi.spyOn(settingsFile, 'getCurrentNick').mockImplementation(() => 'TestNick');

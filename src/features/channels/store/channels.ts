@@ -168,6 +168,25 @@ export const migrateChannels = (persisted: unknown, version: number): ChannelsSt
   return state;
 };
 
+/** Windows saved earlier and those opened since, as one list; for the same window the live copy wins, messages combine */
+const mergeSavedChannels = (saved: unknown, live: ChannelsStore): ChannelsStore => {
+  const savedState = saved as Partial<ChannelsStore> | undefined;
+  return {
+    ...live,
+    openChannels: mergeCaseDuplicates<ChannelExtended>([...(savedState?.openChannels ?? []), ...live.openChannels], (existing, duplicate) => ({
+      ...existing,
+      ...duplicate,
+      messages: mergeMessages(existing.messages ?? [], duplicate.messages ?? []),
+    })),
+    openChannelsShortList: mergeCaseDuplicates<Channel>([...(savedState?.openChannelsShortList ?? []), ...live.openChannelsShortList], (existing, duplicate) => ({
+      ...existing,
+      ...duplicate,
+    })),
+  };
+};
+
+const channelsStorage = createServerScopedStorage<ChannelsStore>();
+
 export const useChannelsStore = create<ChannelsStore>()(
   devtools(
     persist(
@@ -361,7 +380,8 @@ export const useChannelsStore = create<ChannelsStore>()(
         name: 'sic-channels',
         version: 3,
         migrate: migrateChannels,
-        storage: createServerScopedStorage<ChannelsStore>(),
+        storage: channelsStorage,
+        merge: mergeSavedChannels,
         partialize: (state) => ({
           openChannels: state.openChannels.map((ch) => stripUnpersisted(ch)),
           openChannelsShortList: state.openChannelsShortList,
@@ -654,10 +674,20 @@ export const isPriv = (channelName: string): boolean => Boolean(channelName) && 
 
 let lastChannelsToAutoJoin: string[] = [];
 
+/** Empties the windows on leaving a network; what is saved for it stays, to come back on the next connection */
 export const setChannelsClearAll = (): void => {
   lastChannelsToAutoJoin = getChannelsToAutoJoin();
   clearAllTypingExpiry();
+  channelsStorage.release();
   useChannelsStore.getState().setClearAll();
+};
+
+/** Loads the selected server's saved windows into the live ones, unless they are loaded already */
+export const loadSavedChannels = async (): Promise<void> => {
+  if (channelsStorage.isLoaded()) {
+    return;
+  }
+  await useChannelsStore.persist.rehydrate();
 };
 
 /** The channels kept for the next connection belong to another network */

@@ -13,7 +13,7 @@ import { registrationNick, watchWantedNick } from '@features/nickRegain/nickRega
 import { clearSaslCredentials, getNickServFallbackCredentials, markIdentifySent } from '@/network/irc/sasl';
 import { serviceMessage } from '@/network/irc/services';
 import { clearPendingSTSUpgrade, getPendingSTSUpgrade, hasExhaustedSTSRetries, incrementSTSRetries, resetSTSRetries } from '@/network/irc/sts';
-import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels } from '@features/channels/store/channels';
+import { clearAllTyping, existChannel, getChannelsToAutoJoin, getOpenChannelNames, setAddChannel, setAddMessage, setAddMessageToAllChannels, loadSavedChannels } from '@features/channels/store/channels';
 import { resetDmPresenceSubscription, subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
 import { clearIncomingState } from '@features/e2ee/incoming';
 import { endAllSessions } from '@features/e2ee/session';
@@ -36,6 +36,7 @@ export const handleError = (eventLine: string): void => {
 };
 
 export const handleConnect = (): void => {
+  void loadSavedChannels();
   clearChannelWhoRequests();
   clearLabels();
   if (import.meta.env.DEV) {
