@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createIrcClient, type IrcClient } from '../irc-client';
-import { connectViaWizard } from '../helpers';
+import { connectViaWizard, projectTag } from '../helpers';
 
 /**
  * DCC end-to-end coverage for the **web** build.
@@ -21,6 +21,9 @@ let botA: IrcClient;
 let botB: IrcClient;
 let floodBot: IrcClient;
 let page: Page;
+// Chromium and Firefox run this spec at once on the same server: each has its own nicks and channel
+let tester: string;
+let channel: string;
 
 // 3467383817 === 206.172.20.9 — routable, so the private-address guard is not
 // what rejects these. 3232235777 === 192.168.1.1, which it does reject.
@@ -36,16 +39,19 @@ const openStatus = async (): Promise<void> => {
   await page.getByRole('button', { name: 'Status', exact: true }).click();
 };
 
-test.beforeAll(async ({ browser }) => {
-  botA = await createIrcClient('dccbot-a');
-  botB = await createIrcClient('dccbot-b');
-  floodBot = await createIrcClient('dccbot-f');
-  await botA.join('#dcc-test');
+test.beforeAll(async ({ browser }, testInfo) => {
+  const tag = projectTag(testInfo);
+  tester = `dcc-tester-${tag}`;
+  channel = `#dcc-test-${tag}`;
+  botA = await createIrcClient(`dccbot-a-${tag}`);
+  botB = await createIrcClient(`dccbot-b-${tag}`);
+  floodBot = await createIrcClient(`dccbot-f-${tag}`);
+  await botA.join(channel);
 
   page = await browser.newPage();
   await page.goto('/');
-  await connectViaWizard(page, 'dcc-tester', { channels: ['#dcc-test'] });
-  await page.getByRole('button', { name: '#dcc-test', exact: true }).click();
+  await connectViaWizard(page, tester, { channels: [channel] });
+  await page.getByRole('button', { name: channel, exact: true }).click();
   await expect(page.locator('#message-input')).toBeEnabled({ timeout: 10_000 });
 });
 
@@ -61,7 +67,7 @@ test.describe('DCC', () => {
 
   test('a chat offer is declined with an explanation in the web build', async () => {
     await openStatus();
-    sendDcc(botA, 'dcc-tester', `CHAT chat ${PUBLIC_IP_INT} 5000`);
+    sendDcc(botA, tester, `CHAT chat ${PUBLIC_IP_INT} 5000`);
 
     await expect(page.getByTestId('chat-log')).toContainText('only available in the desktop app', {
       timeout: 10_000,
@@ -72,7 +78,7 @@ test.describe('DCC', () => {
 
   test('a send offer is declined the same way', async () => {
     await openStatus();
-    sendDcc(botA, 'dcc-tester', `SEND holiday.jpg ${PUBLIC_IP_INT} 5001 2048`);
+    sendDcc(botA, tester, `SEND holiday.jpg ${PUBLIC_IP_INT} 5001 2048`);
 
     await expect(page.getByTestId('chat-log')).toContainText('only available in the desktop app', {
       timeout: 10_000,
@@ -81,35 +87,35 @@ test.describe('DCC', () => {
 
   test('a private-address offer is refused before the platform is consulted', async () => {
     await openStatus();
-    sendDcc(botA, 'dcc-tester', `CHAT chat ${PRIVATE_IP_INT} 5002`);
+    sendDcc(botA, tester, `CHAT chat ${PRIVATE_IP_INT} 5002`);
 
     await expect(page.getByTestId('chat-log')).toContainText('private address', { timeout: 10_000 });
   });
 
   test('an offer with an unparseable address is refused', async () => {
     await openStatus();
-    sendDcc(botA, 'dcc-tester', 'CHAT chat notanaddress 5003');
+    sendDcc(botA, tester, 'CHAT chat notanaddress 5003');
 
     await expect(page.getByTestId('chat-log')).toContainText('invalid address', { timeout: 10_000 });
   });
 
   test('a passive (port 0) offer is refused with its own reason', async () => {
     await openStatus();
-    sendDcc(botB, 'dcc-tester', `SEND a.bin ${PUBLIC_IP_INT} 0 16`);
+    sendDcc(botB, tester, `SEND a.bin ${PUBLIC_IP_INT} 0 16`);
 
     await expect(page.getByTestId('chat-log')).toContainText('passive', { timeout: 10_000 });
   });
 
   test('an offer at a privileged port is refused', async () => {
     await openStatus();
-    sendDcc(botB, 'dcc-tester', `CHAT chat ${PUBLIC_IP_INT} 22`);
+    sendDcc(botB, tester, `CHAT chat ${PUBLIC_IP_INT} 22`);
 
     await expect(page.getByTestId('chat-log')).toContainText('invalid port', { timeout: 10_000 });
   });
 
   test('an unsupported DCC subcommand is refused rather than half-handled', async () => {
     await openStatus();
-    sendDcc(botB, 'dcc-tester', `RESUME a.bin ${PUBLIC_IP_INT} 5004 10`);
+    sendDcc(botB, tester, `RESUME a.bin ${PUBLIC_IP_INT} 5004 10`);
 
     await expect(page.getByTestId('chat-log')).toContainText('unsupported DCC request type', {
       timeout: 10_000,
@@ -117,15 +123,16 @@ test.describe('DCC', () => {
   });
 
   test('a DCC offer addressed to a channel is ignored entirely', async () => {
-    await page.getByRole('button', { name: '#dcc-test', exact: true }).click();
+    await page.getByRole('button', { name: channel, exact: true }).click();
     const chatLog = page.getByTestId('chat-log');
-    const before = (await chatLog.textContent()) ?? '';
 
-    sendDcc(botB, '#dcc-test', `CHAT chat ${PUBLIC_IP_INT} 5005`);
-    // Long enough for the client to mishandle it, if it were going to.
-    await page.waitForTimeout(1500);
+    // From a member: the channel takes no messages from outside it
+    sendDcc(botA, channel, `CHAT chat ${PUBLIC_IP_INT} 5005`);
+    // Sent after the offer, so once it shows the offer has been handled too
+    botA.sendMessage(channel, 'after the offer');
+    await expect(chatLog.getByText('after the offer')).toBeVisible({ timeout: 10_000 });
 
-    expect(await chatLog.textContent()).toBe(before);
+    await expect(chatLog).not.toContainText('DCC');
     await expect(page.getByTestId('dcc-offer-dialog')).toBeHidden();
   });
 
@@ -134,7 +141,7 @@ test.describe('DCC', () => {
     const chatLog = page.getByTestId('chat-log');
 
     for (let i = 0; i < 12; i += 1) {
-      sendDcc(floodBot, 'dcc-tester', `CHAT chat ${PUBLIC_IP_INT} ${5100 + i}`);
+      sendDcc(floodBot, tester, `CHAT chat ${PUBLIC_IP_INT} ${5100 + i}`);
     }
     await page.waitForTimeout(2000);
     const settled = (await chatLog.textContent()) ?? '';
