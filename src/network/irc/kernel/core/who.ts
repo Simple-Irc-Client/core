@@ -3,7 +3,7 @@ import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context'
 import { replyWindow, showReply } from '@/network/irc/kernel/replies';
 import { ircSendCommand } from '@/network/irc/network';
 import { getCaseMapping, getUserModes, isSupportedOption } from '@features/settings/store/settings';
-import { getHasUser, setAddUser, setUserAccount, setUserAway, setUserHost, setUserRealname } from '@features/users/store/users';
+import { setWhoUsers, type WhoUser } from '@features/users/store/users';
 import { foldName } from '@shared/lib/caseMapping';
 import { MessageCategory } from '@shared/types';
 
@@ -16,6 +16,12 @@ const WHOX_QUERY_TYPE = '152';
 
 /** Without labeled-response: channels with a WHO we sent ourselves (folded) */
 const ownWhoRequests = new Set<string>();
+
+/** Replies to our own WHO, per folded channel, applied together once it ends */
+const heldReplies = new Map<string, WhoUser[]>();
+
+// Applied early so a server that never ends the WHO can't strand the replies
+const MAX_HELD_REPLIES = 1000;
 
 /** Our own WHO: its replies update users instead of being shown */
 const isOwnWhoReply = (ctx: IrcContext, channel: string): boolean => {
@@ -37,6 +43,7 @@ export const requestChannelWho = (channel: string): void => {
 /** Replies to requests from a previous connection never arrive. */
 export const clearChannelWhoRequests = (): void => {
   ownWhoRequests.clear();
+  heldReplies.clear();
 };
 
 interface WhoReply {
@@ -50,7 +57,7 @@ interface WhoReply {
   account?: string;
 }
 
-const applyWhoReply = ({ channel, nick, ident, hostname, flags, realname, account }: WhoReply): void => {
+const holdWhoReply = ({ channel, nick, ident, hostname, flags, realname, account }: WhoReply): void => {
   const serverPrefixes = getUserModes();
 
   // Parse flags to extract user modes (H=here, G=gone/away, *=oper, @%+ = channel modes)
@@ -65,25 +72,33 @@ const applyWhoReply = ({ channel, nick, ident, hostname, flags, realname, accoun
     }
   }
 
-  if (getHasUser(nick)) {
-    setUserHost(nick, ident, hostname);
-  } else {
-    setAddUser({
-      nick,
-      ident,
-      hostname,
-      flags: [],
-      channels: [{
-        name: channel,
-        flags: channelFlags,
-        maxPermission: calculateMaxPermission(channelFlags, serverPrefixes),
-      }],
-    });
-  }
+  const key = foldName(channel, getCaseMapping());
+  const replies = heldReplies.get(key) ?? [];
+  heldReplies.set(key, replies);
+  replies.push({
+    nick,
+    ident,
+    hostname,
+    channel,
+    flags: channelFlags,
+    maxPermission: calculateMaxPermission(channelFlags, serverPrefixes),
+    realname,
+    isAway,
+    account: account === undefined ? undefined : account === '0' ? null : account,
+  });
 
-  if (realname) { setUserRealname(nick, realname); }
-  if (isAway) { setUserAway(nick, true); }
-  if (account !== undefined) { setUserAccount(nick, account === '0' ? null : account); }
+  if (replies.length >= MAX_HELD_REPLIES) {
+    applyHeldReplies(channel);
+  }
+};
+
+const applyHeldReplies = (channel: string): void => {
+  const key = foldName(channel, getCaseMapping());
+  const replies = heldReplies.get(key);
+  heldReplies.delete(key);
+  if (replies !== undefined) {
+    setWhoUsers(replies);
+  }
 };
 
 /** A reply to a WHO the user typed, shown where they typed it */
@@ -118,7 +133,7 @@ export const onRaw352 = (ctx: IrcContext): void => {
     return;
   }
 
-  applyWhoReply({ channel, nick, ident: ident ?? '', hostname: hostname ?? '', flags, realname });
+  holdWhoReply({ channel, nick, ident: ident ?? '', hostname: hostname ?? '', flags, realname });
 };
 
 // :server 354 mynick 152 #channel ident host server nick flags account :realname (reply to WHO %chtsunfra,152)
@@ -143,7 +158,7 @@ export const onRaw354 = (ctx: IrcContext): void => {
 
   if (!nick || !channel) { return; }
 
-  applyWhoReply({ channel, nick, ident: ident ?? '', hostname: hostname ?? '', flags, realname, account });
+  holdWhoReply({ channel, nick, ident: ident ?? '', hostname: hostname ?? '', flags, realname, account });
 };
 
 // :server 315 mynick #channel :End of WHO list
@@ -153,6 +168,7 @@ export const onRaw315 = (ctx: IrcContext): void => {
 
   if (target !== undefined && isOwnWhoReply(ctx, target)) {
     ownWhoRequests.delete(foldName(target, getCaseMapping()));
+    applyHeldReplies(target);
     return;
   }
 

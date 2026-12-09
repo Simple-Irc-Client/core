@@ -18,6 +18,7 @@ import {
   setNamesUsers as setNamesUsersExport,
   setRemoveUser as setRemoveUserExport,
   setRenameUser as setRenameUserExport,
+  setWhoUsers,
   flushCurrentUsers,
   setUsersClearAll,
   getUserChannels,
@@ -27,6 +28,7 @@ import {
   getCurrentUserChannelModes,
   pendingMetadata,
 } from '../users';
+import { type WhoUser } from '../users';
 import { type User, type UserChannel, type ChannelExtended, ChannelCategory, MessageCategory } from '@shared/types';
 import { getChannel, setAddMessage } from '@features/channels/store/channels';
 import { getCurrentChannelName, isSameName as isSameNameMock } from '@features/settings/store/settings';
@@ -1377,6 +1379,91 @@ describe('users store', () => {
 
       expect(updates).toHaveBeenCalledOnce();
       expect(useUsersStore.getState().users).toEqual([]);
+    });
+  });
+
+  describe('setWhoUsers', () => {
+    const whoUser = (nick: string, changes: Partial<WhoUser> = {}): WhoUser => ({
+      nick,
+      ident: '~ident',
+      hostname: 'host.example',
+      channel: '#chan',
+      flags: [],
+      maxPermission: -1,
+      realname: '',
+      isAway: false,
+      account: undefined,
+      ...changes,
+    });
+
+    it('should add someone not known yet, on the channel the WHO was for', () => {
+      setWhoUsers([whoUser('Alice', { flags: ['@'], maxPermission: 254, realname: 'Alice Example', isAway: true, account: 'alice' })]);
+
+      expect(getUser('alice')).toEqual({
+        nick: 'Alice',
+        ident: '~ident',
+        hostname: 'host.example',
+        flags: [],
+        channels: [{ name: '#chan', flags: ['@'], maxPermission: 254 }],
+        realname: 'Alice Example',
+        away: true,
+        account: 'alice',
+      });
+    });
+
+    it('should fill in what is known of someone already on the roster, keeping their channels', () => {
+      setNamesUsersExport('#other', [entry('Alice', ['o'], 254)]);
+
+      setWhoUsers([whoUser('alice', { ident: '~new', hostname: 'new.host', realname: 'Alice', isAway: true, account: null })]);
+
+      expect(getUser('Alice')).toMatchObject({
+        ident: '~new',
+        hostname: 'new.host',
+        realname: 'Alice',
+        away: true,
+        account: undefined,
+        channels: [{ name: '#other', flags: ['o'], maxPermission: 254 }],
+      });
+    });
+
+    it('should leave what a reply does not carry as it was', () => {
+      setNamesUsersExport('#chan', [entry('Alice')]);
+      setUserAwayExport('Alice', true, 'lunch');
+      setUserRealnameExport('Alice', 'Alice Example');
+      setUserAccountExport('Alice', 'alice');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')).toMatchObject({ away: true, awayReason: 'lunch', realname: 'Alice Example', account: 'alice' });
+    });
+
+    it('should apply metadata that came before the user was known', () => {
+      setUserAvatarExport('Alice', 'https://example.com/a.png');
+
+      setWhoUsers([whoUser('Alice')]);
+
+      expect(getUser('Alice')?.avatar).toBe('https://example.com/a.png');
+      expect(pendingMetadata.size).toBe(0);
+    });
+
+    it('should apply a whole channel in one update', () => {
+      const updates = vi.fn();
+      const unsubscribe = useUsersStore.subscribe(updates);
+
+      setWhoUsers(Array.from({ length: 500 }, (_, index) => whoUser(`user${index}`, { realname: 'User', isAway: index % 2 === 0 })));
+      unsubscribe();
+
+      expect(updates).toHaveBeenCalledOnce();
+      expect(useUsersStore.getState().users).toHaveLength(500);
+    });
+
+    it('should refresh the open channel\'s user list', async () => {
+      vi.mocked(getCurrentChannelName).mockReturnValue('#chan');
+
+      setWhoUsers([whoUser('Alice')]);
+      await Promise.resolve();
+
+      expect(mockSetUpdateUsers).toHaveBeenCalledWith([expect.objectContaining({ nick: 'Alice' })]);
     });
   });
 });
