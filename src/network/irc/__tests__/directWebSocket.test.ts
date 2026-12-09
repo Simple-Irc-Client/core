@@ -735,6 +735,83 @@ describe('directWebSocket', () => {
       expect(rawCalls.length).toBeLessThanOrEqual(1);
     });
 
+    /** Decryption that finishes when the test says so */
+    const holdDecryption = () => {
+      const pending: (() => void)[] = [];
+      mockIsEncryptionAvailable.mockReturnValue(true);
+      mockDecryptString.mockImplementation((data: string) => new Promise((resolve) => {
+        pending.push(() => resolve(data.replace('enc:', '')));
+      }));
+      return { releaseAll: () => pending.splice(0).forEach((release) => release()) };
+    };
+
+    const deliveredEvents = () => eventCallback.mock.calls
+      .filter(([name]) => name === 'sic-irc-event')
+      .map(([, event]) => (event as { type: string; line?: string }).line ?? event.type);
+
+    it('should deliver the close only after the lines still being decrypted', async () => {
+      const decryption = holdDecryption();
+      const socket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+
+      socket.onmessage?.({ data: 'enc:ERROR :Closing Link (Quit: bye)' });
+      socket.onclose?.();
+      decryption.releaseAll();
+
+      await vi.waitFor(() => expect(deliveredEvents()).toEqual(['ERROR :Closing Link (Quit: bye)', 'close']));
+    });
+
+    it('should drop a superseded socket\'s line still being decrypted, and deliver its successor\'s lines', async () => {
+      const decryption = holdDecryption();
+      const oldSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      oldSocket.onmessage?.({ data: 'enc::old PRIVMSG #a :from the old connection' });
+
+      directWebSocket.disconnectDirect();
+      const newSocket = await connectAndGetSocket();
+      newSocket.onmessage?.({ data: ':new PRIVMSG #a :first' });
+      decryption.releaseAll();
+      newSocket.onmessage?.({ data: ':new PRIVMSG #a :second' });
+
+      await vi.waitFor(() => expect(deliveredEvents()).toEqual([':new PRIVMSG #a :first', ':new PRIVMSG #a :second']));
+    });
+
+    it('should not let a superseded socket\'s failed decryption take over its successor\'s lines', async () => {
+      mockIsEncryptionAvailable.mockReturnValue(true);
+      let failDecryption!: () => void;
+      mockDecryptString.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        failDecryption = () => reject(new Error('Decryption failed'));
+      }));
+      const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const oldSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      oldSocket.onmessage?.({ data: 'garbled' });
+
+      directWebSocket.disconnectDirect();
+      const newSocket = await connectAndGetSocket();
+      directWebSocket.setDirectEncryption(true);
+      mockDecryptString.mockImplementation((data: string) => new Promise(() => data));
+      newSocket.onmessage?.({ data: 'enc::new PRIVMSG #a :still decrypting' });
+      failDecryption();
+      newSocket.onmessage?.({ data: 'enc::new PRIVMSG #a :queued behind it' });
+
+      await vi.waitFor(() => expect(logError).toHaveBeenCalled());
+      expect(mockDecryptString).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not deliver the rest of a batch once a line of it disconnected', async () => {
+      const socket = await connectAndGetSocket();
+      eventCallback.mockImplementation((_name: string, event: { line?: string }) => {
+        if (event.line?.includes(' CAP ')) {
+          directWebSocket.disconnectDirect();
+        }
+      });
+
+      socket.onmessage?.({ data: ':server CAP * LS :sts=port=6697\r\n:server NOTICE * :after the disconnect' });
+
+      expect(deliveredEvents()).toEqual([':server CAP * LS :sts=port=6697']);
+    });
+
     it('should not use decryption when encryption is disabled', async () => {
       mockIsEncryptionAvailable.mockReturnValue(true);
       mockDecryptString.mockClear();
