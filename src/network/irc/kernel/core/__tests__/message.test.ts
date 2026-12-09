@@ -18,6 +18,7 @@ import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory } from '@shared/types';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
 import * as e2eeStoreFile from '@features/e2ee/store/e2ee';
+import * as dccManagerFile from '@features/dcc/manager';
 import { endIrcSession } from '@/network/irc/session';
 
 describe('kernel core/message', () => {
@@ -1131,6 +1132,26 @@ describe('kernel core/message', () => {
       new Kernel({ type: 'raw', line }).handle();
 
       expect(mocks.ircSendRawMessage).toHaveBeenCalledWith(expect.stringContaining('NOTICE Friend :\x01VERSION '));
+    });
+
+    it('should hand a DCC offer to the DCC manager without a CTCP auto-reply', () => {
+      const mocks = mockOwnMessageEnvironment();
+      const handleDccCtcp = vi.spyOn(dccManagerFile, 'handleDccCtcp').mockImplementation(() => {});
+
+      new Kernel({ type: 'raw', line: ':Friend!~user@host PRIVMSG MyNick :\x01DCC CHAT chat 3467383817 5000\x01' }).handle();
+
+      expect(handleDccCtcp).toHaveBeenCalledWith('Friend', 'CHAT chat 3467383817 5000');
+      expect(mocks.ircSendRawMessage).not.toHaveBeenCalled();
+    });
+
+    it('should ignore a DCC offer sent to a channel', () => {
+      const mocks = mockOwnMessageEnvironment();
+      const handleDccCtcp = vi.spyOn(dccManagerFile, 'handleDccCtcp').mockImplementation(() => {});
+
+      new Kernel({ type: 'raw', line: ':Friend!~user@host PRIVMSG #test :\x01DCC CHAT chat 3467383817 5000\x01' }).handle();
+
+      expect(handleDccCtcp).not.toHaveBeenCalled();
+      expect(mocks.ircSendRawMessage).not.toHaveBeenCalled();
     });
   });
 

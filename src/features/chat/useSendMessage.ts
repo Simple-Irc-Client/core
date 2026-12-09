@@ -17,6 +17,7 @@ import { applySpoilerMarkup } from '@features/chat/spoilers';
 import { quoteLine, replyTags } from '@features/replies/replies';
 import { clearReplyTo } from '@features/replies/store/replyTo';
 import { applyFormatting, gateOutgoingCommand } from '@features/chat/outgoing';
+import { isDccChatChannel, sendDccChatLine } from '@features/dcc/manager';
 
 /** Whether what the user typed went out; a blocked one stays in the input */
 export type SendResult = 'sent' | 'blocked';
@@ -130,6 +131,10 @@ export const useSendMessage = (channelName: string, isSystemChannel: boolean, re
   return (typed: string): SendResult => {
     if (typed.startsWith('/')) {
       return sendCommand(typed);
+    }
+    // A DCC chat window is no IRC target: the text goes down the peer's socket and never reaches the server
+    if (isDccChatChannel(channelName)) {
+      return sendDccChatLine(channelName, typed) ? 'sent' : 'blocked';
     }
     // Status and Debug take no chat messages: the text stays, for a command to be made of it
     if (isSystemChannel) {

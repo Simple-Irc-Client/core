@@ -14,6 +14,7 @@ import { clearAllReplies, getReplyTo, setReplyTo } from '@features/replies/store
 import { E2eeState, getSessionKey, useE2eeStore, type E2eeSession } from '@features/e2ee/store/e2ee';
 import { useShortcutsStore } from '@features/shortcuts/store/shortcuts';
 import { buttonVariants } from '@shared/components/ui/button';
+import * as dccManager from '@features/dcc/manager';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -230,6 +231,36 @@ describe('Toolbar', () => {
       fireEvent.submit(form as HTMLFormElement);
 
       expect(network.ircSendCommand).not.toHaveBeenCalledWith(expect.stringContaining('PRIVMSG'), expect.anything());
+    });
+  });
+
+  describe('DCC chat window', () => {
+    const submitInDccChat = (text: string): HTMLElement => {
+      mockSettingsState({ currentChannelName: '=alice', currentChannelCategory: ChannelCategory.dcc });
+      render(<Toolbar />);
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.submit(input.closest('form') as HTMLFormElement);
+      return input;
+    };
+
+    it('sends the text to the peer, never to the server', () => {
+      const sendLine = vi.spyOn(dccManager, 'sendDccChatLine').mockReturnValue(true);
+
+      const input = submitInDccChat('hello over dcc');
+
+      expect(sendLine).toHaveBeenCalledWith('=alice', 'hello over dcc');
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+      expect(input).toHaveValue('');
+    });
+
+    it('keeps the text when the chat is not connected', () => {
+      vi.spyOn(dccManager, 'sendDccChatLine').mockReturnValue(false);
+
+      const input = submitInDccChat('not yet');
+
+      expect(network.ircSendCommand).not.toHaveBeenCalled();
+      expect(input).toHaveValue('not yet');
     });
   });
 

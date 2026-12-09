@@ -5,6 +5,8 @@ import { type IrcContext } from '@/network/irc/kernel/context';
 import { addMessage } from '@/network/irc/kernel/replies';
 import { ircSendRawMessage } from '@/network/irc/network';
 import { setAddMessage, setIncreaseUnreadMessages } from '@features/channels/store/channels';
+import { handleDccCtcp } from '@features/dcc/manager';
+import { isDccAvailable } from '@features/dcc/transport';
 import { handleE2eeCtcp } from '@features/e2ee/incoming';
 import { isWatching } from '@features/chat/watching';
 import { REPLY_TAG } from '@features/replies/replies';
@@ -51,6 +53,13 @@ export const handleCtcp = (ctx: IrcContext, nick: string, target: string, messag
   let ctcpResponse: string;
 
   switch (ctcpCommand.toUpperCase()) {
+    case 'DCC':
+      // Only one-to-one: a DCC CTCP to a channel is a broken client or a mass-offer flood. No auto-reply
+      // either: echoing the offer back as a NOTICE would leak our presence to a prober
+      if (isSameName(target, myNick)) {
+        handleDccCtcp(nick, ctcpParams);
+      }
+      return;
     case 'VERSION':
       ctcpResponse = clientVersion;
       break;
@@ -70,8 +79,9 @@ export const handleCtcp = (ctx: IrcContext, nick: string, target: string, messag
       ctcpResponse = clientSourceUrl;
       break;
     case 'CLIENTINFO':
-      // Advertised so peers can detect E2EE support without a speculative offer
-      ctcpResponse = 'ACTION VERSION TIME PING USERINFO SOURCE CLIENTINFO SIC-E2EE';
+      // Advertised so peers can detect E2EE support without a speculative offer; DCC only where a raw socket
+      // is available, as the web build declines every offer
+      ctcpResponse = `ACTION VERSION TIME PING USERINFO SOURCE CLIENTINFO SIC-E2EE${isDccAvailable() ? ' DCC' : ''}`;
       break;
     default:
       return;

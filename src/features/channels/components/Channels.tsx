@@ -16,6 +16,8 @@ import { cn } from '@shared/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@shared/components/ui/tooltip';
 import ChannelListDialog from '@shared/components/ChannelListDialog';
 import Friends from '@features/friends/components/Friends';
+import DccTransfers from '@features/dcc/components/DccTransfers';
+import DccOfferDialog from '@features/dcc/components/DccOfferDialog';
 import { unsubscribeDmPresence } from '@features/dmPresence/dmPresence';
 import DmPresenceDot from '@features/dmPresence/components/DmPresenceDot';
 import AppVersion from './AppVersion';
@@ -70,6 +72,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       [ChannelCategory.debug]: '',
       [ChannelCategory.channel]: 'main.channels.categoryChannels',
       [ChannelCategory.priv]: 'main.channels.categoryDirectMessages',
+      [ChannelCategory.dcc]: 'dcc.categoryChats',
     };
 
     for (const cat of CHANNEL_CATEGORY_ORDER) {
@@ -290,9 +293,11 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
               </div>
             ))}
             <Friends fontSizeClass={fontSizeClass} />
+            <DccTransfers fontSizeClass={fontSizeClass} />
           </div>
         </div>
       <AppVersion />
+      <DccOfferDialog />
       <ChannelListDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
