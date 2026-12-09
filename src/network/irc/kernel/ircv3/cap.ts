@@ -1,6 +1,6 @@
 import i18next from '@/app/i18n';
 import { MessageColor } from '@/config/theme';
-import { addAvailableCapabilities, endCapNegotiation, getCapabilitiesToRequest, getCapabilityValue, isCapabilityEnabled, markCapabilitiesAcknowledged, markCapabilitiesRequested, parseCapabilityList, removeCapabilities, setAwaitingMoreCaps } from '@/network/irc/capabilities';
+import { addAvailableCapabilities, endCapNegotiation, getCapabilitiesToRequest, getCapabilityValue, isCapabilityEnabled, isCapNegotiating, markCapabilitiesAcknowledged, markCapabilitiesRequested, parseCapabilityList, removeCapabilities, setAwaitingMoreCaps } from '@/network/irc/capabilities';
 import { handleSocketClose } from '@/network/irc/kernel/connection';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { sendBouncerBind } from '@/network/irc/bouncer';
@@ -13,6 +13,8 @@ import { setAddMessageToAllChannels } from '@features/channels/store/channels';
 import { setSupportedOption } from '@features/settings/store/settings';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
+
+const METADATA_CAPABILITIES = ['draft/metadata-2', 'draft/metadata', 'draft/metadata-notify-2'];
 
 // :chmurka.pirc.pl CAP * LS * :sts=port=6697,duration=300 unrealircd.org/link-security=2 ...
 // :jowisz.pirc.pl CAP * LS :unrealircd.org/json-log
@@ -96,11 +98,15 @@ export const onCap = (ctx: IrcContext): void => {
         setSupportedOption(cap);
       }
 
-      if (isCapabilityEnabled('draft/metadata-2') || isCapabilityEnabled('draft/metadata') || isCapabilityEnabled('draft/metadata-notify-2')) {
+      if (ackCaps.some((cap) => METADATA_CAPABILITIES.includes(cap))) {
         ircRequestMetadata();
         setSupportedOption('metadata');
       }
 
+      // After registration (CAP NEW) an ACK only enables what it lists
+      if (!isCapNegotiating()) {
+        break;
+      }
       if (isCapabilityEnabled('sasl') && getSaslAccount() && getSaslPassword()) {
         startSaslAuthentication();
       } else {
@@ -161,7 +167,11 @@ export const startSaslAuthentication = (): void => {
   ircSendRawMessage(`AUTHENTICATE ${beginSaslExchange(getCapabilityValue('sasl'))}`);
 };
 
+/** Ends registration's negotiation; later calls (an abort and its 906, a late NAK) do nothing. */
 export const finishCapNegotiation = (): void => {
+  if (!isCapNegotiating()) {
+    return;
+  }
   endCapNegotiation();
   sendBouncerBind();
   sendPreAway();

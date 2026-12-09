@@ -7,7 +7,7 @@ import * as channelsFile from '@features/channels/store/channels';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { setupKernelTest } from '@/network/irc/kernel/__tests__/fixtures';
 import { clearBouncerBind } from '@/network/irc/bouncer';
-import { markCapabilitiesAcknowledged, resetCapabilityState } from '@/network/irc/capabilities';
+import { markCapabilitiesAcknowledged, resetCapabilityState, startCapNegotiation } from '@/network/irc/capabilities';
 import * as networkFile from '@/network/irc/network';
 import * as settingsFile from '@features/settings/store/settings';
 import * as scramFile from '@/network/irc/scram';
@@ -43,6 +43,7 @@ describe('kernel ircv3/sasl', () => {
     const send = vi.spyOn(networkFile, 'ircSendRawMessage').mockImplementation(() => {});
     clearBouncerBind();
     resetCapabilityState();
+    startCapNegotiation();
     markCapabilitiesAcknowledged(['sasl', 'soju.im/bouncer-networks']);
 
     new Kernel({ type: 'raw', line: ':soju.test 903 * :SASL authentication successful' }).handle();
@@ -81,6 +82,7 @@ describe('kernel ircv3/sasl', () => {
       });
       vi.spyOn(scramFile, 'createScramClient').mockImplementation((username, password) => realCreateScramClient(username, password, RFC_NONCE));
       resetCapabilityState();
+      startCapNegotiation();
       resetSaslState();
       setSaslCredentials('user', 'pencil');
       markCapabilitiesAcknowledged(['sasl']);

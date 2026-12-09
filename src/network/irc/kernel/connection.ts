@@ -1,6 +1,7 @@
 import i18next from '@/app/i18n';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { MessageColor } from '@/config/theme';
+import { startCapNegotiation } from '@/network/irc/capabilities';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { clearChannelWhoRequests } from '@/network/irc/kernel/core/who';
 import { resetChannelListRequest } from '@/network/irc/kernel/core/list';
@@ -51,6 +52,7 @@ export const handleConnect = (): void => {
   }
 
   // Registration starts only here for both transports; a second CAP negotiation caused "Registration Timeout"
+  startCapNegotiation();
   const nick = registrationNick();
   const serverPassword = getServer()?.serverPassword;
 

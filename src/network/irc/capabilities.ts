@@ -82,6 +82,9 @@ export const startCapNegotiation = (): void => {
   capabilityState.awaitingMoreCaps = false;
 };
 
+/** Registration's CAP negotiation is still open: CAP END has not been sent. */
+export const isCapNegotiating = (): boolean => capabilityState.negotiating;
+
 export const setAwaitingMoreCaps = (awaiting: boolean): void => {
   capabilityState.awaitingMoreCaps = awaiting;
 };
