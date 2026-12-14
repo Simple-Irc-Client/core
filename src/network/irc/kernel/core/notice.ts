@@ -13,6 +13,7 @@ import { isIgnoredSender } from '@features/ignore/ignore';
 import { getPingWindow, showPingReply } from '@features/ping/ping';
 import { getConnectedTime, getCurrentChannelName, getCurrentNick, getEncryptedPassword, getIsWizardCompleted, getPasswordNick, getUserModes, isSameName, setIsPasswordRequired, setListRequestRemainingSeconds, setWizardStep } from '@features/settings/store/settings';
 import { setUserBot } from '@features/users/store/users';
+import { settleNickServCheck } from '@features/wizard/nickServCheck';
 import { MessageCategory } from '@shared/types';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -70,14 +71,17 @@ export const onNotice = (ctx: IrcContext): void => {
     setUserBot(nick, true);
   }
 
-  if (!ctx.isHistory && isSameName(nick, 'NickServ') && isSameName(target, getCurrentNick()) && passwordRequired.test(message)) {
-    setIsPasswordRequired(true);
-    // Auto-identify with the saved password for this nick
-    if (getIsWizardCompleted() && getEncryptedPassword() && isSameName(getPasswordNick() ?? '', getCurrentNick())) {
-      void ircAutoAuthenticate();
-    } else {
-      setWizardStep('password');
+  if (!ctx.isHistory && isSameName(nick, 'NickServ') && isSameName(target, getCurrentNick())) {
+    if (passwordRequired.test(message)) {
+      setIsPasswordRequired(true);
+      // Auto-identify with the saved password for this nick
+      if (getIsWizardCompleted() && getEncryptedPassword() && isSameName(getPasswordNick() ?? '', getCurrentNick())) {
+        void ircAutoAuthenticate();
+      } else {
+        setWizardStep('password');
+      }
     }
+    settleNickServCheck();
   }
 
   if (!ctx.isHistory && list.test(message) && isSameName(target, getCurrentNick())) {

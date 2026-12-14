@@ -27,7 +27,7 @@ test.describe('Wizard password survives a server-forced nick change', () => {
     await fillNickStep(page, nick);
     await fillServerStepAndConnect(page);
 
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
     await triggerPasswordRequired(page);
 
     await expect(page.getByText('The selected nickname is password protected')).toBeVisible({ timeout: 10_000 });
@@ -72,7 +72,7 @@ test.describe('Wizard password survives a server-forced nick change', () => {
     await page.getByRole('button', { name: 'Next' }).click();
     await skipBouncerAccount(page);
 
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
     await triggerPasswordRequired(page);
 
     // The saved password must be found (nick matches) and pre-filled — no

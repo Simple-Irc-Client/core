@@ -14,7 +14,6 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@features/settings/store/settings', () => ({
-  getIsPasswordRequired: vi.fn(),
   setWizardStep: vi.fn(),
   setWizardCompleted: vi.fn(),
   setWizardProgress: vi.fn(),
@@ -54,6 +53,7 @@ vi.mock('@shared/lib/utils', async (importOriginal) => {
 describe('WizardLoading', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(bouncerModule.isBouncerControlConnection).mockReturnValue(false);
     vi.useFakeTimers();
   });
 
@@ -67,19 +67,21 @@ describe('WizardLoading', () => {
   const setupMocks = (overrides: {
     isConnecting?: boolean;
     isConnected?: boolean;
+    isPasswordRequired?: boolean;
     wizardProgress?: { value: number; label: string };
     server?: typeof mockServer;
     nick?: string;
   } = {}) => {
     const isConnecting = overrides.isConnecting ?? false;
     const isConnected = overrides.isConnected ?? false;
+    const isPasswordRequired = overrides.isPasswordRequired;
     const wizardProgress = overrides.wizardProgress ?? { value: 0, label: '' };
     const server = 'server' in overrides ? overrides.server : mockServer;
     const nick = overrides.nick ?? mockNick;
 
     vi.mocked(settingsStore.useSettingsStore).mockImplementation(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (selector: any) => selector({ isConnecting, isConnected, wizardProgress, server, nick })
+      (selector: any) => selector({ isConnecting, isConnected, isPasswordRequired, wizardProgress, server, nick })
     );
     vi.mocked(settingsStore.getWizardProgress).mockReturnValue(wizardProgress);
   };
@@ -160,135 +162,97 @@ describe('WizardLoading', () => {
       expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(1, 'wizard.loading.connecting');
     });
 
-    it('should not start timeouts when isConnecting is true', () => {
+    it('should stay on the loading step while connecting', () => {
       setupMocks({
         isConnecting: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(settingsStore.setWizardStep).not.toHaveBeenCalled();
     });
   });
 
   describe('Connected state', () => {
-    it('should call setWizardProgress with connected message when isConnected is true', () => {
+    it('should show that the password check is running once connected', () => {
       setupMocks({
         isConnected: true,
       });
 
       render(<WizardLoading />);
 
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(2, 'wizard.loading.connected');
-    });
-
-    it('should call setWizardProgress with isPasswordRequired message after 2 seconds', () => {
-      setupMocks({
-        isConnected: true,
-      });
-
-      render(<WizardLoading />);
-
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledTimes(1);
-
-      act(() => {
-        vi.advanceTimersByTime(2000);
-      });
-
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(3, 'wizard.loading.isPasswordRequired');
+      expect(settingsStore.setWizardProgress).toHaveBeenCalledExactlyOnceWith(3, 'wizard.loading.isPasswordRequired');
     });
 
     it('should let the user pick a network when connected to a bouncer without one', () => {
-      vi.mocked(bouncerModule.isBouncerControlConnection).mockReturnValueOnce(true);
+      vi.mocked(bouncerModule.isBouncerControlConnection).mockReturnValue(true);
       setupMocks({
         isConnected: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(settingsStore.setWizardStep).toHaveBeenCalledExactlyOnceWith('networks');
       expect(ircNetwork.ircJoinChannels).not.toHaveBeenCalled();
     });
 
-    it('should navigate to channels step after 5 seconds if password not required', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
-
+    it('should not take the connection for the bouncer\'s own before registration has said which it is', () => {
+      vi.mocked(bouncerModule.isBouncerControlConnection).mockReturnValue(true);
       setupMocks({
         isConnected: true,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
-
-      expect(settingsStore.setWizardStep).toHaveBeenCalledWith('channels');
-    });
-
-    it('should navigate to channels step after 5 seconds if password status is undefined', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(undefined);
-
-      setupMocks({
-        isConnected: true,
-      });
-
-      render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
-
-      expect(settingsStore.setWizardStep).toHaveBeenCalledWith('channels');
-    });
-
-    it('should not navigate to channels step if password is required', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(true);
-
-      setupMocks({
-        isConnected: true,
-      });
-
-      render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(settingsStore.setWizardStep).not.toHaveBeenCalled();
     });
 
-    it('should clear timeouts when component unmounts', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
-
+    it('should wait while NickServ has not answered', () => {
       setupMocks({
         isConnected: true,
       });
 
-      const { unmount } = render(<WizardLoading />);
+      render(<WizardLoading />);
 
-      // Advance partially
-      act(() => {
-        vi.advanceTimersByTime(1000);
+      expect(settingsStore.setWizardStep).not.toHaveBeenCalled();
+    });
+
+    it('should navigate to channels step as soon as no password is needed', () => {
+      setupMocks({
+        isConnected: true,
+        isPasswordRequired: false,
       });
 
-      // Unmount before timeouts complete
-      unmount();
+      render(<WizardLoading />);
 
-      // Advance past all timeouts
-      act(() => {
-        vi.advanceTimersByTime(5000);
+      expect(settingsStore.setWizardStep).toHaveBeenCalledExactlyOnceWith('channels');
+    });
+
+    it('should navigate to channels step when NickServ answers after connecting', () => {
+      setupMocks({
+        isConnected: true,
+      });
+      const { rerender } = render(<WizardLoading />);
+
+      setupMocks({
+        isConnected: true,
+        isPasswordRequired: false,
+      });
+      rerender(<WizardLoading />);
+
+      expect(settingsStore.setWizardStep).toHaveBeenCalledExactlyOnceWith('channels');
+    });
+
+    it('should not navigate to channels step if password is required', () => {
+      setupMocks({
+        isConnected: true,
+        isPasswordRequired: true,
       });
 
-      // setWizardStep should not have been called since component unmounted
+      render(<WizardLoading />);
+
       expect(settingsStore.setWizardStep).not.toHaveBeenCalled();
     });
   });
@@ -376,7 +340,7 @@ describe('WizardLoading', () => {
       });
       rerender(<WizardLoading />);
 
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(2, 'wizard.loading.connected');
+      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(3, 'wizard.loading.isPasswordRequired');
     });
 
     it('should handle transition from connected to disconnected', () => {
@@ -388,13 +352,13 @@ describe('WizardLoading', () => {
 
       const { rerender } = render(<WizardLoading />);
 
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(2, 'wizard.loading.connected');
+      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(3, 'wizard.loading.isPasswordRequired');
 
       // Transition to disconnected
       setupMocks({
         isConnecting: false,
         isConnected: false,
-        wizardProgress: { value: 2, label: 'Connected' },
+        wizardProgress: { value: 3, label: 'wizard.loading.isPasswordRequired' },
       });
       rerender(<WizardLoading />);
 
@@ -429,7 +393,7 @@ describe('WizardLoading', () => {
     it('should not show Go Back button when connected', () => {
       setupMocks({
         isConnected: true,
-        wizardProgress: { value: 2, label: 'wizard.loading.connected' },
+        wizardProgress: { value: 3, label: 'wizard.loading.isPasswordRequired' },
       });
 
       render(<WizardLoading />);
@@ -455,18 +419,14 @@ describe('WizardLoading', () => {
 
   describe('Channel query param', () => {
     it('should join channel and complete wizard when channel param exists', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
       vi.mocked(queryParams.getChannelParam).mockReturnValue(['#general']);
 
       setupMocks({
         isConnected: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(ircNetwork.ircJoinChannels).toHaveBeenCalledWith(['#general']);
       expect(settingsStore.setWizardCompleted).toHaveBeenCalledWith(true);
@@ -474,44 +434,35 @@ describe('WizardLoading', () => {
     });
 
     it('should join multiple channels when comma-separated', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
       vi.mocked(queryParams.getChannelParam).mockReturnValue(['#general', '#help', '#random']);
 
       setupMocks({
         isConnected: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(ircNetwork.ircJoinChannels).toHaveBeenCalledWith(['#general', '#help', '#random']);
       expect(settingsStore.setWizardCompleted).toHaveBeenCalledWith(true);
     });
 
     it('should navigate to channels step when no channel param exists', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
       vi.mocked(queryParams.getChannelParam).mockReturnValue(undefined);
 
       setupMocks({
         isConnected: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       expect(ircNetwork.ircJoinChannels).not.toHaveBeenCalled();
       expect(settingsStore.setWizardCompleted).not.toHaveBeenCalled();
       expect(settingsStore.setWizardStep).toHaveBeenCalledWith('channels');
     });
 
-    it('should not check channel param if password is required', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(true);
+    it('should not join the channels before NickServ has answered', () => {
       vi.mocked(queryParams.getChannelParam).mockReturnValue(['#general']);
 
       setupMocks({
@@ -520,44 +471,22 @@ describe('WizardLoading', () => {
 
       render(<WizardLoading />);
 
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
-
-      expect(queryParams.getChannelParam).not.toHaveBeenCalled();
       expect(ircNetwork.ircJoinChannels).not.toHaveBeenCalled();
       expect(settingsStore.setWizardCompleted).not.toHaveBeenCalled();
     });
-  });
 
-  describe('Password required flow', () => {
-    it('should transition to password step when kernel sets isPasswordRequired during connection', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(undefined);
-
-      setupMocks({
-        isConnecting: true,
-      });
-
-      const { rerender } = render(<WizardLoading />);
-
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(1, 'wizard.loading.connecting');
-
-      // Transition to connected - kernel will receive NickServ NOTICE and call setIsPasswordRequired(true)
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(true);
+    it('should not check channel param if password is required', () => {
+      vi.mocked(queryParams.getChannelParam).mockReturnValue(['#general']);
 
       setupMocks({
         isConnected: true,
-      });
-      rerender(<WizardLoading />);
-
-      expect(settingsStore.setWizardProgress).toHaveBeenCalledWith(2, 'wizard.loading.connected');
-
-      // After 5 seconds, WizardLoading should NOT navigate to channels because password is required
-      act(() => {
-        vi.advanceTimersByTime(5000);
+        isPasswordRequired: true,
       });
 
-      expect(settingsStore.setWizardStep).not.toHaveBeenCalledWith('channels');
+      render(<WizardLoading />);
+
+      expect(queryParams.getChannelParam).not.toHaveBeenCalled();
+      expect(ircNetwork.ircJoinChannels).not.toHaveBeenCalled();
       expect(settingsStore.setWizardCompleted).not.toHaveBeenCalled();
     });
   });
@@ -670,7 +599,7 @@ describe('WizardLoading', () => {
       setupMocks({
         isConnecting: false,
         isConnected: true,
-        wizardProgress: { value: 2, label: 'wizard.loading.connected' },
+        wizardProgress: { value: 3, label: 'wizard.loading.isPasswordRequired' },
       });
       rerender(<WizardLoading />);
 
@@ -759,18 +688,14 @@ describe('WizardLoading', () => {
 
   describe('Unhappy paths', () => {
     it('should not call ircJoinChannels when getChannelParam returns empty array', () => {
-      vi.mocked(settingsStore.getIsPasswordRequired).mockReturnValue(false);
       vi.mocked(queryParams.getChannelParam).mockReturnValue([]);
 
       setupMocks({
         isConnected: true,
+        isPasswordRequired: false,
       });
 
       render(<WizardLoading />);
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
 
       // Empty array should still trigger join (length > 0 check is in the component)
       // If it navigates to channels step instead, ircJoinChannels won't be called
@@ -804,7 +729,7 @@ describe('WizardLoading', () => {
 
     it('should cap progress value to show 100% when progress exceeds 3.33', () => {
       setupMocks({
-        wizardProgress: { value: 3.5, label: 'wizard.loading.connected' },
+        wizardProgress: { value: 3.5, label: 'wizard.loading.isPasswordRequired' },
         isConnected: true,
       });
 

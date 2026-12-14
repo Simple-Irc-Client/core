@@ -116,7 +116,6 @@ test.describe('Wizard', () => {
     // Step 3: Loading
     await expect(page.getByText('Connecting to server')).toBeVisible();
     releaseServerLines();
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
 
     // Step 4: Channels list
     await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
@@ -143,7 +142,7 @@ test.describe('Wizard', () => {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.getByRole('button', { name: 'Skip' }).click();
 
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
     expect(serverConnections).toHaveLength(1);
   });
 
@@ -208,7 +207,6 @@ test.describe('Wizard', () => {
     await fillNickStep(page, `wizardbot-${tag}`);
     await fillServerStepAndConnect(page);
 
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: 'Go Back' })).toBeHidden();
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('sic-settings') ?? '{}').state?.nick)).toBe(`wizardbot-${tag}_`);

@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Verbroken",
     "wizard.loading.connecting": "Verbinden met de server",
     "wizard.loading.connectingSecure": "Verbinden met de beveiligde server",
-    "wizard.loading.connected": "Verbonden",
     "wizard.loading.disconnected": "Verbroken",
     "wizard.loading.isPasswordRequired": "Controleren of een wachtwoord nodig is",
     "wizard.loading.passwordIsRequired": "Wachtwoord is vereist",

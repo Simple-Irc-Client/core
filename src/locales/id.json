@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Terputus",
     "wizard.loading.connecting": "Menghubungkan ke server",
     "wizard.loading.connectingSecure": "Menghubungkan ke server aman",
-    "wizard.loading.connected": "Terhubung",
     "wizard.loading.disconnected": "Terputus",
     "wizard.loading.isPasswordRequired": "Memeriksa apakah kata sandi diperlukan",
     "wizard.loading.passwordIsRequired": "Kata sandi diperlukan",

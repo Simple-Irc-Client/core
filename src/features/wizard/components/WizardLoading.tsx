@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { Progress } from '@shared/components/ui/progress';
 import { Button } from '@shared/components/ui/button';
 import { useTranslation } from 'react-i18next';
-import { getIsPasswordRequired, setWizardStep, setWizardCompleted, useSettingsStore, setWizardProgress, getWizardProgress, resetAndGoToStart, setIsConnecting } from '@features/settings/store/settings';
+import { setWizardStep, setWizardCompleted, useSettingsStore, setWizardProgress, getWizardProgress, resetAndGoToStart, setIsConnecting } from '@features/settings/store/settings';
 import { ircConnect, ircDisconnect, ircJoinChannels, on, off } from '@/network/irc/network';
 import { getChannelParam } from '@shared/lib/queryParams';
 import { isBouncerControlConnection } from '@/network/irc/bouncer';
@@ -16,6 +16,7 @@ const WizardLoading = () => {
 
   const isConnecting = useSettingsStore((state) => state.isConnecting);
   const isConnected = useSettingsStore((state) => state.isConnected);
+  const isPasswordRequired = useSettingsStore((state) => state.isPasswordRequired);
   const wizardProgress = useSettingsStore((state) => state.wizardProgress);
   const server = useSettingsStore((state) => state.server);
   const nick = useSettingsStore((state) => state.nick);
@@ -86,36 +87,10 @@ const WizardLoading = () => {
       return undefined;
     }
 
+    // Registration starts the NickServ check (nickServCheck.ts)
     if (isConnected) {
-      setProgress(2, 'wizard.loading.connected');
-
-      const timeout2 = setTimeout(() => {
-        setProgress(3, 'wizard.loading.isPasswordRequired');
-      }, 2_000); // 2 sec
-
-      const timeout5 = setTimeout(() => {
-        // The bouncer's own connection: a network is picked first
-        if (isBouncerControlConnection()) {
-          setWizardStep('networks');
-          return;
-        }
-
-        const isPasswordRequired = getIsPasswordRequired();
-        if (isPasswordRequired === false || isPasswordRequired === undefined) {
-          const channels = getChannelParam();
-          if (channels) {
-            ircJoinChannels(channels);
-            setWizardCompleted(true);
-          } else {
-            setWizardStep('channels');
-          }
-        }
-      }, 5_000); // 5 sec
-
-      return () => {
-        clearTimeout(timeout2);
-        clearTimeout(timeout5);
-      };
+      setProgress(3, 'wizard.loading.isPasswordRequired');
+      return undefined;
     }
 
     // Not during an STS upgrade (reconnecting with TLS)
@@ -124,6 +99,27 @@ const WizardLoading = () => {
     }
     return undefined;
   }, [isConnecting, isConnected]);
+
+  useEffect(() => {
+    // Still registering or waiting for NickServ, or its password step has taken over
+    if (!isConnected || isPasswordRequired !== false) {
+      return;
+    }
+
+    // The bouncer's own connection: a network is picked first
+    if (isBouncerControlConnection()) {
+      setWizardStep('networks');
+      return;
+    }
+
+    const channels = getChannelParam();
+    if (channels) {
+      ircJoinChannels(channels);
+      setWizardCompleted(true);
+    } else {
+      setWizardStep('channels');
+    }
+  }, [isConnected, isPasswordRequired]);
 
   const handleGoBack = (): void => {
     resetAndGoToStart();

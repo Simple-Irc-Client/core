@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Atsijungta",
     "wizard.loading.connecting": "Jungiamasi prie serverio",
     "wizard.loading.connectingSecure": "Jungiamasi prie saugaus serverio",
-    "wizard.loading.connected": "Prisijungta",
     "wizard.loading.disconnected": "Atsijungta",
     "wizard.loading.isPasswordRequired": "Tikrinama, ar reikia slaptažodžio",
     "wizard.loading.passwordIsRequired": "Reikia slaptažodžio",

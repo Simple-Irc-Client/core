@@ -126,6 +126,8 @@ test.beforeEach(async ({ page: testPage }, testInfo) => {
   await peer.init();
 
   await page.goto('/');
+  // The page's clock, so passOfferThrottle can move it on
+  await page.clock.install();
   await connectViaWizard(page, appNick);
 });
 

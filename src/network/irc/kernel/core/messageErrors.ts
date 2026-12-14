@@ -5,6 +5,7 @@ import { replyWindow, showReply } from '@/network/irc/kernel/replies';
 import { showNumericReply } from '@/network/irc/kernel/unhandled';
 import { existChannel } from '@features/channels/store/channels';
 import { handlePeerOffline } from '@features/e2ee/session';
+import { isAwaitingNickServ, settleNickServCheck } from '@features/wizard/nickServCheck';
 import { MessageCategory } from '@shared/types';
 
 const ERR_NOSUCHNICK = '401';
@@ -34,6 +35,12 @@ export const onRaw401 = (ctx: IrcContext): void => {
   ctx.line.shift(); // my nick
   const target = ctx.line.shift();
   let message = ctx.trailing();
+
+  // The wizard asked NickServ, not the user: the network has none
+  if (target !== undefined && isAwaitingNickServ(target)) {
+    settleNickServCheck();
+    return;
+  }
 
   if (message === 'No such nick/channel') {
     message = i18next.t('kernel.401.no-such-nick-channel', { defaultValue: message });

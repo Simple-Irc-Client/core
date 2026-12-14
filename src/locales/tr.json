@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Bağlantı kesildi",
     "wizard.loading.connecting": "Sunucuya bağlanılıyor",
     "wizard.loading.connectingSecure": "Güvenli sunucuya bağlanılıyor",
-    "wizard.loading.connected": "Bağlandı",
     "wizard.loading.disconnected": "Bağlantı kesildi",
     "wizard.loading.isPasswordRequired": "Şifre gerekip gerekmediği kontrol ediliyor",
     "wizard.loading.passwordIsRequired": "Şifre gerekli",

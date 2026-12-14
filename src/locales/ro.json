@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Deconectat",
     "wizard.loading.connecting": "Se conectează la server",
     "wizard.loading.connectingSecure": "Se conectează la serverul securizat",
-    "wizard.loading.connected": "Conectat",
     "wizard.loading.disconnected": "Deconectat",
     "wizard.loading.isPasswordRequired": "Se verifică dacă este necesară o parolă",
     "wizard.loading.passwordIsRequired": "Este necesară o parolă",

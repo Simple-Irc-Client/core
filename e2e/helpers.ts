@@ -146,9 +146,6 @@ const fillBouncerAccount = async (page: Page, { account, password }: SaslCredent
   await page.getByRole('button', { name: 'Next' }).click();
 };
 
-/** How long the wizard waits, once connected, for NickServ to say the nick is registered (WizardLoading) */
-const WIZARD_NICKSERV_WAIT_MS = 5_000;
-
 /**
  * Go through the wizard to connect to the project's test server.
  * Enters nick, custom server, server password,
@@ -232,9 +229,6 @@ export const readEncryptedPassword = (page: Page): Promise<string | undefined> =
 
 /** Goes through the wizard's nick, server and loading steps to the channel step, connected to the project's test server */
 export const reachWizardChannelStep = async (page: Page, nick: string, login?: SaslCredentials): Promise<void> => {
-  // The page's clock, so the wizard's wait for NickServ can be passed at once
-  await page.clock.install();
-
   // Step 1: Nick
   await page.getByLabel('Enter your nickname').fill(nick);
   await page.getByRole('button', { name: 'Next' }).click();
@@ -249,9 +243,7 @@ export const reachWizardChannelStep = async (page: Page, nick: string, login?: S
   // Either connects and goes to the loading step
   await (login === undefined ? skipBouncerAccount(page) : fillBouncerAccount(page, login));
 
-  // Step 3: Loading - wait for connection, then past the password check
-  await page.getByText('Connected').waitFor({ timeout: 15_000 });
-  await page.clock.fastForward(WIZARD_NICKSERV_WAIT_MS);
+  // Step 3: Loading - connects, then NickServ answers that the nick needs no password
   await page.getByText('Select a irc channel').waitFor({ timeout: 15_000 });
 };
 

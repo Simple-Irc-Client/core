@@ -5,6 +5,7 @@ import { showReply } from '@/network/irc/kernel/replies';
 import { subscribeDmPresenceOnRegistration } from '@features/dmPresence/dmPresence';
 import { subscribeFriendsOnRegistration } from '@features/friends/friends';
 import { watchWantedNick } from '@features/nickRegain/nickRegain';
+import { startNickServCheck } from '@features/wizard/nickServCheck';
 import { MessageCategory } from '@shared/types';
 
 const RPL_MOTD = '372';
@@ -74,6 +75,7 @@ const onRegistrationBurstEnd = (): void => {
   subscribeDmPresenceOnRegistration();
   watchWantedNick();
   requestChannelListOnRegistration();
+  startNickServCheck();
 };
 
 export const handlers: IrcHandlers = {

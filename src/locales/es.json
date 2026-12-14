@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Desconectado",
     "wizard.loading.connecting": "Conectando al servidor",
     "wizard.loading.connectingSecure": "Conectando al servidor seguro",
-    "wizard.loading.connected": "Conectado",
     "wizard.loading.disconnected": "Desconectado",
     "wizard.loading.isPasswordRequired": "Comprobando si se necesita contraseña",
     "wizard.loading.passwordIsRequired": "Se necesita contraseña",

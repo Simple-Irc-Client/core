@@ -38,6 +38,8 @@ test.beforeEach(async ({ page: testPage }, testInfo) => {
 
   await shiftServerTimes(page);
   await page.goto('/');
+  // The page's clock, so a test can set it around midnight
+  await page.clock.install();
   await connectViaWizard(page, `date-tester-${tag}`, { channels: [`#date-sep-${tag}`] });
   await page.getByRole('button', { name: `#date-sep-${tag}`, exact: true }).click();
   await expect(page.locator('#message-input')).toBeEnabled({ timeout: 10_000 });

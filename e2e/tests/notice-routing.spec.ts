@@ -51,10 +51,11 @@ test.describe('Notice routing', () => {
     await input.fill('/ns help');
     await input.press('Enter');
 
-    const answer = page.getByTestId('chat-log').locator('.sic-msg[data-category="notice"]', { hasText: 'NickServ' }).first();
-    await expect(answer).toBeVisible({ timeout: 10_000 });
+    // Status holds what services said unasked, like their answer to the wizard's NickServ check
+    const helpAnswer = () => page.getByTestId('chat-log').locator('.sic-msg[data-category="notice"]', { hasText: 'NickServ HELP' });
+    await expect(helpAnswer().first()).toBeVisible({ timeout: 10_000 });
 
     await openWindow('Status');
-    await expect(page.getByTestId('chat-log').locator('.sic-msg[data-category="notice"]', { hasText: 'NickServ' })).toHaveCount(0);
+    await expect(helpAnswer()).toHaveCount(0);
   });
 });

@@ -48,7 +48,6 @@
     "bouncer.networks.state.disconnected": "Прекъснат",
     "wizard.loading.connecting": "Свързване със сървъра",
     "wizard.loading.connectingSecure": "Свързване със защитения сървър",
-    "wizard.loading.connected": "Свързан",
     "wizard.loading.disconnected": "Прекъснат",
     "wizard.loading.isPasswordRequired": "Проверка дали е нужна парола",
     "wizard.loading.passwordIsRequired": "Нужна е парола",

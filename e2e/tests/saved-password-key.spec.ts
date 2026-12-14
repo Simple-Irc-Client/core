@@ -11,7 +11,7 @@ const readLegacyKey = (page: Page): Promise<string | null> =>
 const reachPasswordStep = async (page: Page, nick: string): Promise<void> => {
   await fillNickStep(page, nick);
   await fillServerStepAndConnect(page);
-  await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
   await triggerPasswordRequired(page);
   await expect(page.getByText('The selected nickname is password protected')).toBeVisible({ timeout: 10_000 });
 };
@@ -42,7 +42,7 @@ test.describe('Key to saved passwords', () => {
     await fillNickStep(page, nick);
     await page.getByRole('button', { name: 'Next' }).click();
     await skipBouncerAccount(page);
-    await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Select a irc channel')).toBeVisible({ timeout: 15_000 });
     await triggerPasswordRequired(page);
 
     await expect(passwordField(page)).toHaveValue(NICKSERV_PASSWORD, { timeout: 10_000 });
