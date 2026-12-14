@@ -83,6 +83,7 @@ const baseSettingsState = {
   currentUserFlags: [],
   isConnected: true,
   isAutoAway: false,
+  autoAwayMinutes: 15,
   fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
   setFontFormatting: vi.fn(),
 };
@@ -190,18 +191,7 @@ describe('Toolbar', () => {
     });
 
     it('should go back to the chosen color after a spoiler', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: 4, bold: false, italic: false, underline: false },
-          setFontFormatting: vi.fn(),
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ fontFormatting: { colorCode: 4, bold: false, italic: false, underline: false } });
       render(<Toolbar />);
 
       const input = screen.getByRole('textbox');
@@ -401,15 +391,7 @@ describe('Toolbar', () => {
 
   describe('DEBUG_CHANNEL handling', () => {
     it('should not render input for DEBUG_CHANNEL', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: 'Debug',
-          currentChannelCategory: ChannelCategory.status,
-          nick: 'testUser',
-          currentUserFlags: [],
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: 'Debug', currentChannelCategory: ChannelCategory.status });
 
       render(<Toolbar />);
 
@@ -646,18 +628,7 @@ describe('Toolbar', () => {
     };
 
     it('should show away icon (moon) when user is away', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: ['away'],
-          isAutoAway: false,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: ['away'] });
 
       render(<Toolbar />);
 
@@ -667,18 +638,7 @@ describe('Toolbar', () => {
     });
 
     it('should position away icon on top-left of avatar', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: ['away'],
-          isAutoAway: false,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: ['away'] });
 
       render(<Toolbar />);
 
@@ -688,18 +648,7 @@ describe('Toolbar', () => {
     });
 
     it('should not show away icon when user is not away', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: [],
-          isAutoAway: false,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: [] });
 
       render(<Toolbar />);
 
@@ -708,18 +657,7 @@ describe('Toolbar', () => {
     });
 
     it('should show both away icon and message count badge simultaneously', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: ['away'],
-          isAutoAway: false,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: ['away'] });
 
       mockAwayMessages = [
         {
@@ -750,18 +688,7 @@ describe('Toolbar', () => {
     });
 
     it('should show away icon for auto-away status', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: ['away'],
-          isAutoAway: true,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: ['away'], isAutoAway: true });
 
       render(<Toolbar />);
 
@@ -770,18 +697,7 @@ describe('Toolbar', () => {
     });
 
     it('should show away icon with other user flags present', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserAvatar: undefined,
-          currentUserFlags: ['r', 'away', 'someOtherFlag'],
-          isAutoAway: false,
-          isConnected: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentUserFlags: ['r', 'away', 'someOtherFlag'] });
 
       render(<Toolbar />);
 
@@ -1536,17 +1452,7 @@ describe('Toolbar', () => {
     });
 
     it('should show Connect option when disconnected', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1560,17 +1466,7 @@ describe('Toolbar', () => {
     });
 
     it('should call ircReconnect when clicking Connect', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1586,18 +1482,7 @@ describe('Toolbar', () => {
     });
 
     it('should show Connecting text and disable Connect when isConnecting is true', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isConnecting: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false, isConnecting: true });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1611,18 +1496,7 @@ describe('Toolbar', () => {
     });
 
     it('should mark Connect menu item as disabled when connecting', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isConnecting: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false, isConnecting: true });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1636,17 +1510,7 @@ describe('Toolbar', () => {
     });
 
     it('should not call resetAndGoToStart when clicking Connect', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1662,17 +1526,7 @@ describe('Toolbar', () => {
     });
 
     it('should show Change Server option when disconnected', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1696,17 +1550,7 @@ describe('Toolbar', () => {
     });
 
     it('should call changeServer when clicking Change Server', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1722,18 +1566,7 @@ describe('Toolbar', () => {
     });
 
     it('should hide Change Server when connecting', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: false,
-          isConnecting: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isConnected: false, isConnecting: true });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1807,17 +1640,7 @@ describe('Toolbar', () => {
     });
 
     it('should not send typing TAGMSG for STATUS_CHANNEL', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: 'Status',
-          currentChannelCategory: ChannelCategory.status,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: 'Status', currentChannelCategory: ChannelCategory.status });
 
       render(<Toolbar />);
 
@@ -1831,17 +1654,7 @@ describe('Toolbar', () => {
     });
 
     it('keeps text typed in Status in the input, unsent, and says it takes commands only', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: 'Status',
-          currentChannelCategory: ChannelCategory.status,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: 'Status', currentChannelCategory: ChannelCategory.status });
 
       render(<Toolbar />);
 
@@ -1859,17 +1672,7 @@ describe('Toolbar', () => {
     });
 
     it('should not send typing TAGMSG for DEBUG_CHANNEL', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: 'Debug',
-          currentChannelCategory: ChannelCategory.status,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: 'Debug', currentChannelCategory: ChannelCategory.status });
 
       render(<Toolbar />);
 
@@ -1905,17 +1708,7 @@ describe('Toolbar', () => {
     });
 
     it('should send typing indicator to correct channel', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#mychannel',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: '#mychannel' });
 
       render(<Toolbar />);
 
@@ -1928,17 +1721,7 @@ describe('Toolbar', () => {
     });
 
     it('should send typing indicator for private messages', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: 'someuser',
-          currentChannelCategory: ChannelCategory.priv,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: 'someuser', currentChannelCategory: ChannelCategory.priv });
 
       render(<Toolbar />);
 
@@ -1958,16 +1741,7 @@ describe('Toolbar', () => {
     };
 
     it('should show dark mode option in dropdown menu when in light mode', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isDarkMode: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isDarkMode: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -1980,16 +1754,7 @@ describe('Toolbar', () => {
     });
 
     it('should show light mode option in dropdown menu when in dark mode', async () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isDarkMode: true,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isDarkMode: true });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -2005,16 +1770,7 @@ describe('Toolbar', () => {
       const mockToggleDarkMode = vi.fn();
       vi.spyOn(settingsStore, 'toggleDarkMode').mockImplementation(mockToggleDarkMode);
 
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isDarkMode: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ isDarkMode: false });
 
       const user = userEvent.setup();
       render(<Toolbar />);
@@ -2168,18 +1924,7 @@ describe('Toolbar', () => {
       fireEvent.change(input, { target: { value: 'draft message' } });
 
       // Switch to a different channel
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#other',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-          setFontFormatting: vi.fn(),
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: '#other' });
       vi.spyOn(settingsStore, 'getCurrentNick').mockReturnValue('testUser');
 
       rerender(<Toolbar />);
@@ -2188,18 +1933,7 @@ describe('Toolbar', () => {
       expect(screen.getByRole('textbox')).toHaveValue('');
 
       // Switch back to original channel
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: false, italic: false, underline: false },
-          setFontFormatting: vi.fn(),
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ currentChannelName: '#test' });
 
       rerender(<Toolbar />);
 
@@ -2464,18 +2198,7 @@ describe('Toolbar', () => {
     });
 
     it('formats each line on its own', () => {
-      vi.spyOn(settingsStore, 'useSettingsStore').mockImplementation((selector) =>
-        selector({
-          currentChannelName: '#test',
-          currentChannelCategory: ChannelCategory.channel,
-          nick: 'testUser',
-          currentUserFlags: [],
-          isConnected: true,
-          isAutoAway: false,
-          fontFormatting: { colorCode: null, bold: true, italic: false, underline: false },
-          setFontFormatting: vi.fn(),
-        } as unknown as settingsStore.SettingsStore)
-      );
+      mockSettingsState({ fontFormatting: { colorCode: null, bold: true, italic: false, underline: false } });
       render(<Toolbar />);
 
       send('first\n\nsecond');
