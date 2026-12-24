@@ -2,7 +2,7 @@
  * @vitest-environment node
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { Kernel } from '@/network/irc/kernel';
 import { getChannel, getMessages, useChannelsStore } from '@features/channels/store/channels';
 import { useChannelListStore } from '@features/channels/store/channelList';

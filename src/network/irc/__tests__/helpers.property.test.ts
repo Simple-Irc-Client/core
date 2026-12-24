@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { escapeTagValue, parseIrcRawMessage, toUsername, unescapeTagValue } from '../helpers';
 
 describe('IRC helpers, for any input', () => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import MessageText from '../MessageText';
 import * as ContextMenuContext from '@/providers/ContextMenuContext';
 import * as settings from '@features/settings/store/settings';

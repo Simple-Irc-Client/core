@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { hasIrcFormatting, IRC_FORMAT, parseIrcFormatting, stripIrcFormatting } from '../ircFormatting';
 import { foldName, namesEqual, type CaseMapping } from '../caseMapping';
 import { applySpoilerMarkup, plainText, SPOILER_MASK } from '@features/chat/spoilers';

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { addIgnore, isIgnoredSender, toIgnoreMask } from '../ignore';
 import { useIgnoreStore } from '../store/ignore';
 import { useSettingsStore } from '@features/settings/store/settings';

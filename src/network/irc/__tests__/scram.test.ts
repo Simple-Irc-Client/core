@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { createScramClient, escapeScramUsername, ScramError } from '../scram';
 
 // RFC 7677, section 3

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { formatHostPort, splitHostPort } from '../hostPort';
 
 const port = fc.integer({ min: 1, max: 65535 });
