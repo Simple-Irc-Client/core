@@ -90,14 +90,14 @@ export default defineConfig({
 
   webServer: [
     {
-      command: `pnpm exec vite --port ${APP_PORT} --strictPort`,
+      command: `pnpm exec vite --port ${APP_PORT} --strictPort --bypass-lock`,
       url: `http://localhost:${APP_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
       env: { SIC_E2E: '1' },
     },
     {
-      command: `pnpm exec vite --port ${GATEWAY_APP_PORT} --strictPort`,
+      command: `pnpm exec vite --port ${GATEWAY_APP_PORT} --strictPort --bypass-lock`,
       url: `http://localhost:${GATEWAY_APP_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
