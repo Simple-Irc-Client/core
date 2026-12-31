@@ -111,5 +111,11 @@ test.describe('New messages line', () => {
     await expect(newMessagesLine()).toBeInViewport();
     await expect(rowUnderLine().getByText('backlog 1', { exact: true })).toBeVisible();
     await expect(page.getByTestId('chat-log').getByText(`backlog ${count}`, { exact: true })).not.toBeInViewport();
+
+    const jumpButton = page.getByRole('button', { name: 'Jump to the newest messages' });
+    await expect(jumpButton).toBeVisible();
+    await jumpButton.click();
+    await expect(page.getByTestId('chat-log').getByText(`backlog ${count}`, { exact: true })).toBeInViewport();
+    await expect(jumpButton).toBeHidden();
   });
 });

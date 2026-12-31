@@ -1618,17 +1618,26 @@ describe('Chat tests', () => {
       fireEvent.scroll(log);
     };
 
-    it('should not offer it at the bottom, nor less than a screen above it', () => {
+    it('should not offer it at the bottom or within the bottom threshold', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
       const { container } = render(<Main />);
       expect(jumpButton()).not.toBeInTheDocument();
 
-      scrollTo(getLog(container), 1300);
+      scrollTo(getLog(container), 1560);
 
       expect(jumpButton()).not.toBeInTheDocument();
     });
 
-    it('should offer it more than a screen above the bottom, and hide it back down there', () => {
+    it('should offer it when only a small part of the newest message is outside view', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+
+      scrollTo(getLog(container), 1500);
+
+      expect(jumpButton()).toBeInTheDocument();
+    });
+
+    it('should offer it whenever the newest messages are outside view, and hide it back at the bottom', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
       const { container } = render(<Main />);
       const log = getLog(container);
@@ -1641,12 +1650,12 @@ describe('Chat tests', () => {
       expect(jumpButton()).not.toBeInTheDocument();
     });
 
-    it('should offer it once new messages push the bottom more than a screen away', () => {
+    it('should keep offering it when new messages push the bottom further away', () => {
       setupMocks({ messages: [createMessage({ id: '1' })] });
       const { container, rerender } = render(<Main />);
       const log = getLog(container);
-      scrollTo(log, 1300);
-      expect(jumpButton()).not.toBeInTheDocument();
+      scrollTo(log, 1000);
+      expect(jumpButton()).toBeInTheDocument();
 
       Object.defineProperty(log, 'scrollHeight', { value: 2500, configurable: true });
       setupMocks({ messages: [createMessage({ id: '1' }), createMessage({ id: '2' })] });
@@ -1747,6 +1756,27 @@ describe('Chat tests', () => {
       resizeObserverCallback([], {} as ResizeObserver);
 
       expect(scrollContainer.scrollTop).toBe(scrollContainer.scrollHeight);
+    });
+
+    it('should refresh the jump button when content resizes without a scroll event', () => {
+      setupMocks({ messages: [createMessage({ id: '1' })] });
+      const { container } = render(<Main />);
+      const log = getLog(container);
+      Object.defineProperty(log, 'scrollHeight', { value: 2000, configurable: true });
+      Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+      log.scrollTop = 1600;
+      fireEvent.scroll(log);
+      log.scrollTop = 1000;
+      fireEvent.scroll(log);
+      const jumpButton = screen.getByRole('button', { name: i18next.t('main.chat.jumpToBottom') });
+
+      Object.defineProperty(log, 'scrollHeight', { value: 1400, configurable: true });
+      act(() => {
+        resizeObserverCallback([], {} as ResizeObserver);
+      });
+
+      expect(jumpButton).not.toBeInTheDocument();
+      expect(log.scrollTop).toBe(1000);
     });
 
     it('should disconnect ResizeObserver on unmount', () => {
@@ -2567,6 +2597,61 @@ describe('Chat tests', () => {
       rerender(<Main />);
 
       expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('should keep the newest message visible when only the line appears', () => {
+      setupMocks({ messages: unreadChat });
+      const { container, rerender } = render(<Main />);
+      const log = getLog(container);
+      Object.defineProperty(log, 'scrollHeight', { value: 1000, configurable: true });
+      Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+      log.scrollTop = 600;
+      fireEvent.scroll(log);
+      placeLine(container, 100);
+
+      Object.defineProperty(log, 'scrollHeight', { value: 1100, configurable: true });
+      setupMocks({ messages: unreadChat, newMessagesFrom: 'unseen' });
+      rerender(<Main />);
+
+      expect(log.scrollTop).toBe(1100);
+      expect(screen.queryByRole('button', { name: i18next.t('main.chat.jumpToBottom') })).not.toBeInTheDocument();
+    });
+
+    it('should preserve the visible reading position when the line appears above it', () => {
+      const chat = [createMessage({ id: 'old' }), ...unreadChat];
+      setupMocks({ messages: chat });
+      const { container, rerender } = render(<Main />);
+      const log = getLog(container);
+      Object.defineProperty(log, 'scrollHeight', { value: 1000, configurable: true });
+      Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+      const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+      const rects: Record<string, DOMRect> = {
+        old: rect(-500, -420),
+        seen: rect(100, 160),
+        unseen: rect(300, 360),
+      };
+      vi.spyOn(log, 'getBoundingClientRect').mockReturnValue(rect(0, 400));
+      vi.spyOn(log.firstElementChild as HTMLElement, 'getBoundingClientRect').mockReturnValue(rect(0, 0));
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('sic-new-messages-line')) {
+          return rects.seen ?? rect(0, 0);
+        }
+        const id = this.closest<HTMLElement>('[data-message-id]')?.dataset.messageId ?? '';
+        return rects[id] ?? rect(0, 0);
+      });
+      log.scrollTop = 600;
+      fireEvent.scroll(log);
+      log.scrollTop = 200;
+      fireEvent.scroll(log);
+
+      rects.seen = rect(160, 220);
+      rects.unseen = rect(360, 420);
+      Object.defineProperty(log, 'scrollHeight', { value: 1060, configurable: true });
+      setupMocks({ messages: chat, newMessagesFrom: 'seen' });
+      rerender(<Main />);
+
+      expect(log.scrollTop).toBe(260);
+      expect(screen.getByRole('button', { name: i18next.t('main.chat.jumpToBottom') })).toBeInTheDocument();
     });
   });
 

@@ -120,6 +120,21 @@ test.describe('Scroll behavior', () => {
     await expect(chatLog.getByText('After the jump')).toBeInViewport();
   });
 
+  test('the jump button appears when only a small part of the newest message is outside view', async () => {
+    const chatLog = page.getByTestId('chat-log');
+    const jumpButton = page.getByRole('button', { name: 'Jump to the newest messages' });
+    await fillLog('Earlier line');
+    await scrollLogTo('bottom');
+    await expect(jumpButton).toBeHidden();
+
+    await chatLog.evaluate((log) => { log.scrollTop -= 100; });
+
+    await expect(jumpButton).toBeVisible();
+    await jumpButton.click();
+    await expect(jumpButton).toBeHidden();
+    expect(await isLogAtBottom()).toBe(true);
+  });
+
   test('auto-scroll stays at bottom when async media loads after new messages', async () => {
     const chatLog = page.getByTestId('chat-log');
 

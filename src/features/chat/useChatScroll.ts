@@ -19,7 +19,7 @@ const messageTop = (row: HTMLElement): number => (row.lastElementChild ?? row).g
 interface ChatScroll {
   containerRef: RefObject<HTMLDivElement | null>;
   handleScroll: () => void;
-  /** More than a screen above the newest messages: a button takes the user back */
+  /** When the newest messages are outside the view: a button takes the user back */
   isFarFromBottom: boolean;
   jumpToBottom: () => void;
   /** Goes to the message, paging back through history for it when it is not loaded */
@@ -41,14 +41,22 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
     const container = containerRef.current;
     if (container) {
       const { scrollTop, scrollHeight, clientHeight } = container;
-      setIsFarFromBottom(scrollHeight - scrollTop - clientHeight > clientHeight);
+      setIsFarFromBottom(scrollHeight - scrollTop - clientHeight > AT_BOTTOM_PX);
     }
   }, []);
   /** The first message and where it was on screen, to keep it there when older ones go in above */
   const topMessage = useRef<{ id: string; top: number } | null>(null);
 
   const rememberTopMessage = useCallback(() => {
-    const first = containerRef.current?.querySelector<HTMLElement>('[data-message-id]');
+    const container = containerRef.current;
+    if (!container) {
+      topMessage.current = null;
+      return;
+    }
+
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'));
+    const visibleTop = container.firstElementChild?.getBoundingClientRect().bottom ?? container.getBoundingClientRect().top;
+    const first = rows.find((row) => row.getBoundingClientRect().bottom > visibleTop) ?? rows[0];
     topMessage.current = first?.dataset.messageId !== undefined ? { id: first.dataset.messageId, top: messageTop(first) } : null;
   }, []);
 
@@ -136,7 +144,7 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
     rememberTopMessage();
     // Messages coming in while scrolled up move the bottom away without a scroll event
     updateFarFromBottom();
-  }, [messages, scrollToBottom, rememberTopMessage, updateFarFromBottom]);
+  }, [messages, newMessagesFrom, scrollToBottom, rememberTopMessage, updateFarFromBottom]);
 
   // After the effects above, which went to the newest messages: with more new ones than fit, the user starts reading at the line
   useLayoutEffect(() => {
@@ -177,12 +185,13 @@ export const useChatScroll = (currentChannelName: string, messages: Message[], i
       if (!isUserScrolledUp.current) {
         scrollToBottom();
       }
+      updateFarFromBottom();
     });
 
     resizeObserver.observe(content);
 
     return () => resizeObserver.disconnect();
-  }, [isConnected, scrollToBottom]);
+  }, [isConnected, scrollToBottom, updateFarFromBottom]);
 
   return { containerRef, handleScroll, isFarFromBottom, jumpToBottom, handleShowMessage };
 };
