@@ -40,6 +40,27 @@ test.describe('Layout', () => {
     await expect(composer).toBeVisible();
     expect(await composer.evaluate((element) => getComputedStyle(element).borderRadius)).not.toBe('0px');
     expect(await input.evaluate((element) => getComputedStyle(element).borderWidth)).toBe('0px');
+
+    const headerHeights = await Promise.all([
+      page.getByTestId('chat-header-name').evaluate((element) => element.parentElement?.getBoundingClientRect().height),
+      page.locator('[data-testid="channels-sidebar"] [data-drawer-gesture-handle]').evaluate((element) => element.getBoundingClientRect().height),
+      page.locator('[data-testid="users-sidebar"] [data-drawer-gesture-handle]').evaluate((element) => element.getBoundingClientRect().height),
+    ]);
+    expect(headerHeights).toEqual([48, 48, 48]);
+
+    const channelsBox = await page.getByTestId('channels-sidebar').boundingBox();
+    const mainBox = await page.locator('#main-content').boundingBox();
+    const usersBox = await page.getByTestId('users-sidebar').boundingBox();
+    if (!channelsBox || !mainBox || !usersBox) { throw new Error('Panels have no measurable boxes'); }
+    expect(mainBox.x).toBeCloseTo(channelsBox.x + channelsBox.width, 1);
+    expect(usersBox.x).toBeCloseTo(mainBox.x + mainBox.width, 1);
+
+    for (const [name, boundary] of [['Resize channels panel', mainBox.x], ['Resize users panel', usersBox.x]] as const) {
+      const handleBox = await page.getByRole('separator', { name }).boundingBox();
+      if (!handleBox) { throw new Error(`${name} has no measurable box`); }
+      expect(handleBox.x + handleBox.width / 2).toBeCloseTo(boundary, 1);
+      expect(handleBox.width).toBe(4);
+    }
   });
 
   test('the emoji picker follows dark mode', async () => {

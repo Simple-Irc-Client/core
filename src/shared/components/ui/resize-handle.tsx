@@ -63,7 +63,8 @@ const ResizeHandle = ({ onResize, direction = 'right', className, 'aria-label': 
       aria-label={ariaLabel}
       tabIndex={0}
       className={cn(
-        'w-1 shrink-0 cursor-col-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none active:bg-primary/70',
+        // Overlap the boundary so the hit area adds no visible gap between surfaces.
+        'relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none active:bg-primary/70',
         isDragging && 'bg-primary/70',
         className,
       )}

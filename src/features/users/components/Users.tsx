@@ -147,7 +147,7 @@ const Users = ({ width = defaultUsersWidth }: UsersProps) => {
       style={{ width: `${width}px`, minWidth: `${defaultUsersWidth}px` }}
     >
       <div>
-        <div data-drawer-gesture-handle className="flex h-12 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
+        <div data-drawer-gesture-handle className="flex h-12 shrink-0 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
           <h3 className={`${fontSizeClass} font-semibold uppercase tracking-wider`}>{t('main.users.title')} <span className="text-muted-foreground font-normal">({users.length})</span></h3>
           {isUsersDrawerOpen && (
             <Button variant="ghost" onClick={toggleUsersDrawer} className="h-8 w-8 p-0 lg:hidden" aria-label={t('main.users.closeDrawer')}>

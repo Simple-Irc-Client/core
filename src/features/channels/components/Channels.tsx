@@ -141,7 +141,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       }}
     >
       <div className="flex-1">
-          <div data-drawer-gesture-handle className="flex h-12 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
+          <div data-drawer-gesture-handle className="flex h-12 shrink-0 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
               {networkIcon !== undefined && (
                 <span

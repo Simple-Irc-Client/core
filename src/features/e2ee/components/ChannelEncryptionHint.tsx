@@ -14,7 +14,7 @@ const ChannelEncryptionHint = () => {
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
-            className="hidden lg:inline-flex h-12 ml-2 shrink-0 cursor-default hover:bg-transparent"
+            className="ml-1 hidden h-9 w-9 shrink-0 cursor-default hover:bg-transparent lg:inline-flex"
             data-testid="channel-encryption-hint"
             aria-label={tooltip}
           >

@@ -119,7 +119,7 @@ const Topic = () => {
   const isAnyDrawerOpen = isChannelsDrawerOpen || isUsersDrawerOpen;
 
   return (
-    <div className="flex min-h-12 min-w-0 items-center gap-1 border-b border-border bg-surface-chrome pt-safe pl-safe-4 pr-safe-4">
+    <div className="flex h-12 min-w-0 shrink-0 items-center gap-1 border-b border-border bg-surface-chrome pt-safe pl-safe-4 pr-safe-4">
       <Button
         variant="ghost"
         data-drawer-trigger="channels"
