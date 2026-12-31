@@ -10,8 +10,10 @@ const UnreadBadge = ({ channel }: { channel: Channel }) => {
     <Badge
       variant="default"
       className={cn(
-        'h-5 min-w-5 flex items-center justify-center text-xs',
-        channel.hasMention && 'bg-[var(--msg-highlight)] text-white hover:bg-[var(--msg-highlight)] border-transparent',
+        'flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs',
+        channel.hasMention
+          ? 'border-transparent bg-status-warning text-background shadow-none hover:bg-status-warning'
+          : 'border-transparent bg-control-selected text-foreground shadow-none hover:bg-control-selected',
       )}
       aria-label={channel.hasMention ? t('main.channels.unreadMentions', { count: channel.unReadMessages }) : t('main.channels.unreadCount', { count: channel.unReadMessages })}
     >

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { X, Plus, WifiOff } from 'lucide-react';
+import { X, Plus } from 'lucide-react';
 import { getCurrentChannelName, isSameName, setCurrentChannelName, useSettingsStore, fontSizeClasses } from '@features/settings/store/settings';
 import { ChannelCategory, type Channel } from '@shared/types';
 import Avatar from '@shared/components/Avatar';
@@ -21,6 +21,7 @@ import DmPresenceDot from '@features/dmPresence/components/DmPresenceDot';
 import AppVersion from './AppVersion';
 import ChannelIcon from './ChannelIcon';
 import UnreadBadge from './UnreadBadge';
+import ConnectionStatus from '@shared/components/ConnectionStatus';
 
 interface ChannelsProps {
   width?: number;
@@ -130,7 +131,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       data-testid="channels-sidebar"
       aria-label={t('main.channels.title')}
       className={cn(
-        'flex flex-col border-r border-border overflow-y-auto bg-background pt-safe pl-safe',
+        'flex flex-col overflow-y-auto border-r border-border bg-surface-sidebar pt-safe pl-safe',
         !isChannelsDrawerOpen && 'hidden lg:flex',
         isChannelsDrawerOpen && 'absolute left-0 top-0 bottom-0 z-20 lg:relative lg:z-auto',
       )}
@@ -140,7 +141,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       }}
     >
       <div className="flex-1">
-          <div className="flex items-center justify-between px-4 h-12 border-b border-border">
+          <div className="flex h-12 items-center justify-between border-b border-border bg-surface-chrome px-4">
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
               {networkIcon !== undefined && (
                 <span
@@ -159,9 +160,9 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                       data-testid="lag-indicator"
                       className={cn(
                         'ml-1.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
-                        lagMs < 150 && 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-400',
-                        lagMs >= 150 && lagMs < 400 && 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-400',
-                        lagMs >= 400 && 'bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-400',
+                        lagMs < 150 && 'bg-status-positive/10 text-status-positive',
+                        lagMs >= 150 && lagMs < 400 && 'bg-status-warning/10 text-status-warning',
+                        lagMs >= 400 && 'bg-status-negative/10 text-status-negative',
                       )}
                     >
                       {formatLagMs(lagMs)}
@@ -177,12 +178,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
               </Button>
             )}
           </div>
-          {!isConnected && (
-            <div role="status" aria-live="polite" className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-yellow-50 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-400 text-xs">
-              <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>{t('main.chat.notConnected')}</span>
-            </div>
-          )}
+          <ConnectionStatus />
           <div>
             {groupedChannels.map((group) => (
               <div key={group.category}>
@@ -222,7 +218,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                     onContextMenu={(e) => {
                       e.preventDefault();
                     }}
-                    className="relative select-none [-webkit-touch-callout:none]"
+                    className="relative mx-2 select-none rounded-md [-webkit-touch-callout:none]"
                   >
                     <TooltipProvider>
                       <Tooltip>
@@ -234,8 +230,8 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                               handleListItemClick(channel);
                             }}
                             className={cn(
-                              `w-full flex items-center gap-2 pl-4 pr-10 py-2 text-left ${fontSizeClass} hover:bg-muted`,
-                              isSameName(currentChannelName, channel.name) && 'bg-muted',
+                              `flex w-full items-center gap-2 rounded-md py-2 pl-2 pr-10 text-left transition-colors hover:bg-control-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-control-pressed ${fontSizeClass}`,
+                              isSameName(currentChannelName, channel.name) && 'bg-control-selected text-foreground shadow-[inset_0_0_0_1px_var(--border)]',
                             )}
                           >
                             <span className="min-w-7.5 flex items-center justify-center">
@@ -251,7 +247,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                                   <ChannelIcon category={channel.category} />
                                 )}
                                 {channel.category === ChannelCategory.priv && (
-                                  <DmPresenceDot nick={channel.name} className="absolute -bottom-0.5 -right-0.5 ring-2 ring-background" />
+                                  <DmPresenceDot nick={channel.name} className="absolute -bottom-0.5 -right-0.5 ring-2 ring-surface-sidebar" />
                                 )}
                               </span>
                             </span>
@@ -274,7 +270,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
                               variant="ghost"
                               size="icon"
                               aria-label={t('main.channels.leave', { channel: channel.name })}
-                              className="h-7 w-7 rounded-full bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              className="h-7 w-7 rounded-md bg-control-hover/70 text-muted-foreground hover:bg-control-hover hover:text-foreground"
                               onClick={() => {
                                 handleRemoveChannel(channel);
                               }}

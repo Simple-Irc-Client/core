@@ -113,7 +113,7 @@ describe('E2eeBanner', () => {
 
     const banner = screen.getByTestId('e2ee-banner');
     expect(banner).toHaveTextContent('e2ee.banner.fingerprintChanged:bob');
-    expect(banner.className).toContain('red');
+    expect(banner).toHaveClass('bg-status-negative/10', 'text-status-negative');
   });
 
   it('surfaces the session error message and offers a retry', async () => {
@@ -170,7 +170,7 @@ describe('E2eeBanner', () => {
       expect(banner).toHaveTextContent('e2ee.banner.plaintextAgain:bob');
       // Messages are actually going out in the clear here, unlike the merely
       // unverified-but-still-encrypted state, so it must not share that color.
-      expect(banner.className).toContain('red');
+      expect(banner).toHaveClass('bg-status-negative/10', 'text-status-negative');
     });
 
     it('offers to encrypt again', async () => {

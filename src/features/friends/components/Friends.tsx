@@ -75,7 +75,7 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
           key={friend.nick}
           onMouseEnter={() => setHoveredFriend(friend.nick)}
           onMouseLeave={() => setHoveredFriend('')}
-          className="relative"
+          className="relative mx-2 rounded-md"
         >
           <TooltipProvider>
             <Tooltip>
@@ -83,7 +83,7 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
                 <button
                   aria-label={friend.nick}
                   onClick={() => handleFriendClick(friend.nick)}
-                  className={`w-full flex items-center gap-2 pl-4 pr-10 py-2 text-left ${fontSizeClass} hover:bg-muted`}
+                  className={`flex w-full items-center gap-2 rounded-md py-2 pl-2 pr-10 text-left transition-colors hover:bg-control-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-control-pressed ${fontSizeClass}`}
                 >
                   <span className="min-w-7.5 flex items-center justify-center">
                     <Tooltip>
@@ -91,7 +91,7 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
                         <span
                           role="img"
                           aria-label={friend.online ? t('main.friends.online') : t('main.friends.offline')}
-                          className={cn('h-2.5 w-2.5 rounded-full', friend.online ? 'bg-green-500' : 'border border-muted-foreground/60')}
+                          className={cn('h-2.5 w-2.5 rounded-full', friend.online ? 'bg-status-positive' : 'border border-muted-foreground/60')}
                         />
                       </TooltipTrigger>
                       <TooltipContent>{friend.online ? t('main.friends.online') : t('main.friends.offline')}</TooltipContent>
@@ -109,7 +109,7 @@ const Friends = ({ fontSizeClass }: FriendsProps) => {
                 variant="ghost"
                 size="icon"
                 aria-label={t('main.friends.remove', { nick: friend.nick })}
-                className="h-7 w-7 rounded-full bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="h-7 w-7 rounded-md bg-control-hover/70 text-muted-foreground hover:bg-control-hover hover:text-foreground"
                 onClick={() => removeFriend(friend.nick)}
               >
                 <X className="h-3.5 w-3.5" />

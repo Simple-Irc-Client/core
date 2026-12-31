@@ -45,8 +45,8 @@ const WizardNick = () => {
         <div
           className={
             isCustomServer
-              ? 'mb-6 p-4 bg-yellow-50 dark:bg-yellow-950 border border-yellow-200 dark:border-yellow-800 rounded-lg text-yellow-800 dark:text-yellow-200 text-center'
-              : 'mb-6 p-4 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg text-blue-800 dark:text-blue-200 text-center'
+              ? 'mb-6 rounded-lg border border-status-warning/20 bg-status-warning/10 p-4 text-center text-status-warning'
+              : 'mb-6 rounded-lg border border-status-info/20 bg-status-info/10 p-4 text-center text-status-info'
           }
         >
           <p className="text-sm font-medium">

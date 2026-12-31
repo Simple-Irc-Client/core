@@ -324,10 +324,12 @@ describe('Channels', () => {
       render(<Channels />);
 
       const currentChannelButton = screen.getByRole('button', { name: '#general' });
-      expect(currentChannelButton).toHaveClass('bg-muted');
+      expect(currentChannelButton).toHaveClass('bg-control-selected');
+      expect(currentChannelButton).toHaveAttribute('aria-current', 'page');
 
       const otherChannelButton = screen.getByRole('button', { name: '#random' });
-      expect(otherChannelButton).not.toHaveClass('bg-muted');
+      expect(otherChannelButton).not.toHaveClass('bg-control-selected');
+      expect(otherChannelButton).not.toHaveAttribute('aria-current');
     });
   });
 
@@ -390,7 +392,7 @@ describe('Channels', () => {
       render(<Channels />);
 
       const badge = screen.getByText('3');
-      expect(badge).toHaveClass('bg-[var(--msg-highlight)]');
+      expect(badge).toHaveClass('bg-status-warning', 'text-background');
     });
 
     it('should use the default badge color when channel has no mention', () => {
@@ -401,8 +403,8 @@ describe('Channels', () => {
       render(<Channels />);
 
       const badge = screen.getByText('3');
-      expect(badge).toHaveClass('bg-primary');
-      expect(badge).not.toHaveClass('bg-[var(--msg-highlight)]');
+      expect(badge).toHaveClass('bg-control-selected', 'text-foreground');
+      expect(badge).not.toHaveClass('bg-status-warning');
     });
   });
 
@@ -904,8 +906,8 @@ describe('Channels', () => {
 
       const badge1 = screen.getByText('2');
       const badge2 = screen.getByText('5');
-      expect(badge1).toHaveClass('bg-[var(--msg-highlight)]');
-      expect(badge2).toHaveClass('bg-[var(--msg-highlight)]');
+      expect(badge1).toHaveClass('bg-status-warning');
+      expect(badge2).toHaveClass('bg-status-warning');
     });
   });
 });

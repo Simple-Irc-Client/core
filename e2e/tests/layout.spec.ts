@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { connectViaWizard, testTag } from '../helpers';
 
 let page: Page;
@@ -17,6 +17,31 @@ test.beforeEach(async ({ page: testPage }, testInfo) => {
 });
 
 test.describe('Layout', () => {
+  test('separates content, sidebar, selection, and composer surfaces', async () => {
+    const input = page.locator('#message-input');
+    await input.fill(`/join #layout-${tag}`);
+    await input.press('Enter');
+    const channelButton = page.getByRole('button', { name: `#layout-${tag}`, exact: true });
+    await expect(channelButton).toBeVisible({ timeout: 10_000 });
+    await channelButton.click();
+
+    const background = (locator: Locator) =>
+      locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const contentBackground = await background(page.locator('#main-content'));
+    const sidebarBackground = await background(page.getByTestId('channels-sidebar'));
+    expect(sidebarBackground).not.toBe(contentBackground);
+
+    await expect(channelButton).toHaveAttribute('aria-current', 'page');
+    const selectedBackground = await channelButton.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const otherBackground = await page.getByRole('button', { name: 'Status', exact: true }).evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(selectedBackground).not.toBe(otherBackground);
+
+    const composer = page.getByTestId('message-composer');
+    await expect(composer).toBeVisible();
+    expect(await composer.evaluate((element) => getComputedStyle(element).borderRadius)).not.toBe('0px');
+    expect(await input.evaluate((element) => getComputedStyle(element).borderWidth)).toBe('0px');
+  });
+
   test('the emoji picker follows dark mode', async () => {
     /** The picker's own background, as a 0 (black) to 255 (white) brightness */
     const pickerBrightness = async (): Promise<number> => {

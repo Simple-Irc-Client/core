@@ -512,7 +512,7 @@ describe('Toolbar', () => {
       mockSettingsState({ isConnected: false });
       render(<Toolbar />);
 
-      expect(getAvatarButton()).toHaveClass('data-[state=open]:bg-accent', 'data-[state=open]:text-accent-foreground');
+      expect(getAvatarButton()).toHaveClass('data-[state=open]:bg-control-selected', 'data-[state=open]:text-foreground');
     });
 
     it('shows the first letter of the nick, uppercased, while connected', () => {
@@ -606,35 +606,23 @@ describe('Toolbar', () => {
     it('should not show badge when no away messages', () => {
       render(<Toolbar />);
 
-      // Badge should not be visible (no element with the badge class inside avatar)
-      const avatarButton = getAvatarButton();
-      const badge = avatarButton?.querySelector('.bg-red-500');
-      expect(badge).not.toBeInTheDocument();
+      expect(screen.queryByTestId('away-message-badge')).not.toBeInTheDocument();
     });
 
     it('should not show away icon when user is not away', () => {
       render(<Toolbar />);
 
-      // Away icon (moon) should not be visible
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).not.toBeInTheDocument();
+      expect(screen.queryByTestId('away-status-indicator')).not.toBeInTheDocument();
     });
   });
 
   describe('User avatar away status indicator', () => {
-    const getAvatarContainer = () => {
-      // The avatar container is the relative div that contains the badges
-      return document.querySelector('.relative.mr-2');
-    };
-
     it('should show away icon (moon) when user is away', () => {
       mockSettingsState({ currentUserFlags: ['away'] });
 
       render(<Toolbar />);
 
-      // Away icon should be visible with yellow background
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).toBeInTheDocument();
+      expect(screen.getByTestId('away-status-indicator')).toHaveClass('bg-status-warning');
     });
 
     it('should position away icon on top-left of avatar', () => {
@@ -642,9 +630,7 @@ describe('Toolbar', () => {
 
       render(<Toolbar />);
 
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).toHaveClass('-top-1');
-      expect(awayIcon).toHaveClass('-left-1');
+      expect(screen.getByTestId('away-status-indicator')).toHaveClass('-top-1', '-left-1');
     });
 
     it('should not show away icon when user is not away', () => {
@@ -652,13 +638,11 @@ describe('Toolbar', () => {
 
       render(<Toolbar />);
 
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).not.toBeInTheDocument();
+      expect(screen.queryByTestId('away-status-indicator')).not.toBeInTheDocument();
     });
 
     it('should show both away icon and message count badge simultaneously', () => {
       mockSettingsState({ currentUserFlags: ['away'] });
-
       mockAwayMessages = [
         {
           id: 'msg-1',
@@ -674,17 +658,8 @@ describe('Toolbar', () => {
 
       render(<Toolbar />);
 
-      const avatarContainer = getAvatarContainer();
-
-      // Away icon on left (yellow)
-      const awayIcon = avatarContainer?.querySelector('.bg-yellow-500');
-      expect(awayIcon).toBeInTheDocument();
-      expect(awayIcon).toHaveClass('-left-1');
-
-      // Message count badge on right (red)
-      const messageBadge = avatarContainer?.querySelector('.bg-red-500');
-      expect(messageBadge).toBeInTheDocument();
-      expect(messageBadge).toHaveClass('left-7');
+      expect(screen.getByTestId('away-status-indicator')).toHaveClass('-left-1');
+      expect(screen.getByTestId('away-message-badge')).toHaveClass('left-7', 'bg-status-negative');
     });
 
     it('should show away icon for auto-away status', () => {
@@ -692,8 +667,7 @@ describe('Toolbar', () => {
 
       render(<Toolbar />);
 
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).toBeInTheDocument();
+      expect(screen.getByTestId('away-status-indicator')).toBeInTheDocument();
     });
 
     it('should show away icon with other user flags present', () => {
@@ -701,8 +675,7 @@ describe('Toolbar', () => {
 
       render(<Toolbar />);
 
-      const awayIcon = document.querySelector('.bg-yellow-500');
-      expect(awayIcon).toBeInTheDocument();
+      expect(screen.getByTestId('away-status-indicator')).toBeInTheDocument();
     });
   });
 

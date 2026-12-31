@@ -25,7 +25,7 @@ const MAX_NICK_LABEL_LENGTH = 16;
 
 // The avatar alone does not say that it opens a menu
 const menuChevron = (
-  <span data-testid="user-menu-chevron" className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-background ring-1 ring-border text-foreground" aria-hidden="true">
+  <span data-testid="user-menu-chevron" className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-surface-content text-foreground ring-1 ring-border" aria-hidden="true">
     <ChevronDown className="h-3.5 w-3.5" strokeWidth={2.25} />
   </span>
 );
@@ -48,7 +48,7 @@ const UserMenu = () => {
 
   return (
     <>
-      <div className="relative mr-2">
+      <div className="relative" data-testid="user-menu">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             {isConnected ? (
@@ -69,7 +69,7 @@ const UserMenu = () => {
                 )}
               </button>
             ) : (
-              <Button type="button" variant="ghost" size="icon" data-avatar-button aria-label={t('main.toolbar.userMenu')} className="shrink-0 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground">
+              <Button type="button" variant="ghost" size="icon" data-avatar-button aria-label={t('main.toolbar.userMenu')} className="shrink-0">
                 <Settings aria-hidden="true" />
               </Button>
             )}
@@ -83,7 +83,7 @@ const UserMenu = () => {
               <DropdownMenuItem onClick={() => setAwayDialogOpen(true)}>
                 <MessageSquare className="mr-2 h-4 w-4" />
                 {t('currentUser.awayMessages')}
-                <span className="ml-auto bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+                <span className="ml-auto rounded-full bg-status-negative px-1.5 py-0.5 text-xs text-background">
                   {awayMessagesCount}
                 </span>
               </DropdownMenuItem>
@@ -129,12 +129,12 @@ const UserMenu = () => {
           </DropdownMenuContent>
         </DropdownMenu>
         {isAway && (
-          <span className="absolute -top-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full bg-yellow-500" aria-hidden="true">
-            <Moon className="h-2.5 w-2.5 text-white" />
+          <span data-testid="away-status-indicator" className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-status-warning text-background" aria-hidden="true">
+            <Moon className="h-2.5 w-2.5" />
           </span>
         )}
         {awayMessagesCount > 0 && (
-          <span className="absolute -top-1 left-7 flex h-4 min-w-4 px-1.5 items-center justify-center rounded-full bg-red-500 text-[10px] leading-none text-white font-medium" aria-label={t('main.toolbar.awayMessageCount', { count: awayMessagesCount })}>
+          <span data-testid="away-message-badge" className="absolute -top-1 left-7 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-negative px-1.5 text-[10px] font-medium leading-none text-background" aria-label={t('main.toolbar.awayMessageCount', { count: awayMessagesCount })}>
             {awayMessagesCount > 99 ? '99+' : awayMessagesCount}
           </span>
         )}

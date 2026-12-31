@@ -36,7 +36,7 @@ const ChannelSettingsButton = ({ channelName }: ChannelSettingsButtonProps) => {
             <Button
               variant="ghost"
               onClick={() => setDialogOpen(true)}
-              className="h-12 ml-2"
+              className="ml-1 h-9 w-9"
               data-testid="channel-settings-button"
               aria-label={t('channelSettings.button.tooltip')}
             >

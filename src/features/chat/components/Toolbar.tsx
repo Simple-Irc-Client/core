@@ -117,44 +117,46 @@ const Toolbar = () => {
 
   const inputLabel = `${t(currentChannelCategory === ChannelCategory.priv ? 'main.toolbar.writeDm' : 'main.toolbar.write')} ${currentChannelName}`;
 
-  return (
-    <>
-      {replyTo !== undefined && <ReplyBar message={replyTo} onCancel={() => clearReplyTo(currentChannelName)} />}
-      <form className="flex items-end pt-1 pb-safe-2 pl-safe-4 pr-safe-4" onSubmit={handleSubmit}>
-        {currentChannelName !== DEBUG_CHANNEL && (
-          <>
-            <UserMenu />
+  if (currentChannelName === DEBUG_CHANNEL) {
+    return null;
+  }
 
-            <div className="flex-1 relative">
-              <Textarea
-                id="message-input"
-                // A long window name would wrap the placeholder past the one line the empty input is tall
-                className="max-h-40 placeholder:truncate"
-                rows={1}
-                autoFocus
-                value={message}
-                placeholder={inputLabel}
-                aria-label={inputLabel}
-                onChange={handleChange}
-                onKeyUp={autocomplete.noteTyped}
-                onKeyDown={handleKeyDown}
-                autoComplete="off"
-                ref={inputRef}
-                disabled={!isConnected}
-              />
-            </div>
-            {message && (
-              <Button type="submit" aria-label={t('main.toolbar.send')} variant="ghost" size="icon">
-                <Send className="h-4 w-4" />
-              </Button>
-            )}
-            <EmojiPickerButton disabled={!isConnected} inputRef={inputRef} onPick={(emoji) => setMessage((typed) => typed + emoji)} />
-            <ColorPicker open={colorPickerOpen} onOpenChange={setColorPickerOpen} disabled={!isConnected} />
-            <StylePicker open={stylePickerOpen} onOpenChange={setStylePickerOpen} disabled={!isConnected} />
-          </>
-        )}
-      </form>
-    </>
+  return (
+    <div className="pb-safe-2 pl-safe-4 pr-safe-4 pt-1">
+      <div data-testid="message-composer" className="overflow-hidden rounded-xl border border-input bg-surface-content shadow-[var(--shadow-well)] transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+        {replyTo !== undefined && <ReplyBar message={replyTo} onCancel={() => clearReplyTo(currentChannelName)} />}
+        <form className="flex items-end gap-1 p-1.5" onSubmit={handleSubmit}>
+          <UserMenu />
+
+          <div className="relative min-w-0 flex-1">
+            <Textarea
+              id="message-input"
+              // A long window name would wrap the placeholder past the one line the empty input is tall
+              className="max-h-40 min-h-9 border-0 bg-transparent px-2 shadow-none placeholder:truncate hover:border-0 focus-visible:border-0 focus-visible:ring-0"
+              rows={1}
+              autoFocus
+              value={message}
+              placeholder={inputLabel}
+              aria-label={inputLabel}
+              onChange={handleChange}
+              onKeyUp={autocomplete.noteTyped}
+              onKeyDown={handleKeyDown}
+              autoComplete="off"
+              ref={inputRef}
+              disabled={!isConnected}
+            />
+          </div>
+          {message && (
+            <Button type="submit" aria-label={t('main.toolbar.send')} variant="ghost" size="icon" className="text-primary hover:bg-primary/10 hover:text-primary">
+              <Send className="h-4 w-4" />
+            </Button>
+          )}
+          <EmojiPickerButton disabled={!isConnected} inputRef={inputRef} onPick={(emoji) => setMessage((typed) => typed + emoji)} />
+          <ColorPicker open={colorPickerOpen} onOpenChange={setColorPickerOpen} disabled={!isConnected} />
+          <StylePicker open={stylePickerOpen} onOpenChange={setStylePickerOpen} disabled={!isConnected} />
+        </form>
+      </div>
+    </div>
   );
 };
 

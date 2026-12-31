@@ -86,7 +86,7 @@ const TopicInput = ({ topic, currentChannelName }: { topic: string; currentChann
                   aria-label={t('main.topic.topicInput')}
                 />
               ) : (
-                <div data-testid="topic-display" className="min-h-8 w-full flex items-center px-3 text-sm truncate">
+                <div data-testid="topic-display" className="flex min-h-8 w-full items-center truncate rounded-md px-3 text-sm transition-colors hover:bg-control-hover/50">
                   {renderFormattedSegments(formattedSegments, undefined, backgroundLuminance)}
                 </div>
               )}
@@ -118,18 +118,18 @@ const Topic = () => {
   const isAnyDrawerOpen = isChannelsDrawerOpen || isUsersDrawerOpen;
 
   return (
-    <div className="flex min-h-12 min-w-0 items-center border-b border-border pt-safe pl-safe-4 pr-safe-4">
+    <div className="flex min-h-12 min-w-0 items-center gap-1 border-b border-border bg-surface-chrome pt-safe pl-safe-4 pr-safe-4">
       {!isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={toggleChannelsDrawer} className="h-10 lg:hidden shrink-0 mr-2" aria-label={t('main.topic.toggleChannels')}>
+        <Button variant="ghost" onClick={toggleChannelsDrawer} className="mr-1 h-9 w-9 shrink-0 lg:hidden" aria-label={t('main.topic.toggleChannels')}>
           <Menu className="h-4 w-4" />
         </Button>
       )}
-      <span data-testid="chat-header-name" className="font-semibold text-sm shrink-0 flex items-center gap-1.5">
+      <span data-testid="chat-header-name" className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
         {currentChannelName}
       </span>
       {!isDebugChannel && (
         <>
-          <span className="mx-2 text-border shrink-0" aria-hidden="true">|</span>
+          <span className="mx-1 shrink-0 text-border" aria-hidden="true">|</span>
           <TopicInput key={`${currentChannelName} ${topic}`} topic={topic} currentChannelName={currentChannelName} />
         </>
       )}
@@ -137,7 +137,7 @@ const Topic = () => {
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" onClick={openMessageSearch} className="h-12 ml-auto shrink-0" aria-label={t('search.open')}>
+              <Button variant="ghost" onClick={openMessageSearch} className="ml-auto h-9 w-9 shrink-0" aria-label={t('search.open')}>
                 <Search className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
@@ -149,7 +149,7 @@ const Topic = () => {
       {currentChannelCategory === 'priv' && !isAnyDrawerOpen && <E2eeStatusButton channelName={currentChannelName} />}
       {currentChannelCategory === 'channel' && !isAnyDrawerOpen && <ChannelEncryptionHint />}
       {showUsersToggle && !isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={toggleUsersDrawer} className="h-10 lg:hidden shrink-0 ml-2" aria-label={t('main.topic.toggleUsers')}>
+        <Button variant="ghost" onClick={toggleUsersDrawer} className="h-9 w-9 shrink-0 lg:hidden" aria-label={t('main.topic.toggleUsers')}>
           <Users className="h-4 w-4" />
         </Button>
       )}

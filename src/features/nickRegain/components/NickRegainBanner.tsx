@@ -16,7 +16,7 @@ const NickRegainBanner = () => {
   }
 
   return (
-    <div role="status" aria-live="polite" data-testid="nick-regain-banner" className="flex flex-wrap items-center justify-center gap-1.5 px-4 py-2.5 bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-xs">
+    <div role="status" aria-live="polite" data-testid="nick-regain-banner" className="flex flex-wrap items-center justify-center gap-1.5 border-b border-status-info/20 bg-status-info/10 px-4 py-2.5 text-xs text-status-info">
       <UserX className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>{t('nickRegain.banner', { nick: wantedNick, current: nick })}</span>
       <button type="button" onClick={reclaimWantedNick} className="ml-1 underline whitespace-nowrap hover:no-underline cursor-pointer" title={t('nickRegain.reclaimHint')}>

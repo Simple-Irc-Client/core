@@ -26,13 +26,13 @@ function MainPage() {
   }, []);
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden bg-surface-content text-foreground">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-2 focus:bg-background focus:text-foreground">
         {t('a11y.skipToContent')}
       </a>
       <Channels width={channelsWidth} />
       <ResizeHandle onResize={handleChannelsResize} direction="right" className="hidden lg:block" aria-label={t('a11y.resizeChannels')} />
-      <main id="main-content" className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+      <main id="main-content" className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden bg-surface-content">
         <Topic />
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-hidden">

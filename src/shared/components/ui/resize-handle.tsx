@@ -63,8 +63,8 @@ const ResizeHandle = ({ onResize, direction = 'right', className, 'aria-label': 
       aria-label={ariaLabel}
       tabIndex={0}
       className={cn(
-        'w-1 cursor-col-resize hover:bg-blue-500/50 active:bg-blue-500/70 transition-colors shrink-0 focus:outline-hidden focus:bg-blue-500/50',
-        isDragging && 'bg-blue-500/70',
+        'w-1 shrink-0 cursor-col-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none active:bg-primary/70',
+        isDragging && 'bg-primary/70',
         className,
       )}
       onMouseDown={handleMouseDown}

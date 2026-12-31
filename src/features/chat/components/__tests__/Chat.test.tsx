@@ -1587,7 +1587,7 @@ describe('Chat tests', () => {
       const { container } = render(<Main />);
 
       const botIcon = container.querySelector('svg.lucide-bot');
-      expect(botIcon).toHaveClass('h-4', 'w-4', 'inline-block', 'ml-1', 'text-orange-400');
+      expect(botIcon).toHaveClass('h-4', 'w-4', 'inline-block', 'ml-1', 'text-status-info');
     });
 
     it('should display bot indicator only for bot messages in mixed list', () => {

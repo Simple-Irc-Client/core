@@ -27,9 +27,9 @@ interface BannerContent {
 }
 
 const TONE_CLASSES: Record<BannerContent['tone'], string> = {
-  info: 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
-  warning: 'bg-yellow-50 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-400',
-  danger: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
+  info: 'border-status-info/20 bg-status-info/10 text-status-info',
+  warning: 'border-status-warning/20 bg-status-warning/10 text-status-warning',
+  danger: 'border-status-negative/20 bg-status-negative/10 text-status-negative',
 };
 
 const E2eeBanner = () => {
@@ -156,7 +156,7 @@ const E2eeBanner = () => {
       role="status"
       aria-live="polite"
       data-testid="e2ee-banner"
-      className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-4 py-2.5 text-xs ${TONE_CLASSES[content.tone]}`}
+      className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 border-b px-4 py-2.5 text-xs ${TONE_CLASSES[content.tone]}`}
     >
       <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>{content.text}</span>

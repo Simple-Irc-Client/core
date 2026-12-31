@@ -20,11 +20,11 @@ interface E2eeStatusButtonProps {
 type StatusKind = 'fingerprintChanged' | 'verified' | 'unverified' | 'plaintextAgain' | 'off';
 
 const STATUS_DISPLAY: Record<StatusKind, { Icon: typeof Lock; iconClass: string; tooltipKey: string }> = {
-  fingerprintChanged: { Icon: ShieldAlert, iconClass: 'text-red-600 dark:text-red-400', tooltipKey: 'e2ee.status.fingerprintChanged' },
-  verified: { Icon: Lock, iconClass: 'text-green-600 dark:text-green-400', tooltipKey: 'e2ee.status.verified' },
-  unverified: { Icon: Lock, iconClass: 'text-yellow-600 dark:text-yellow-400', tooltipKey: 'e2ee.status.unverified' },
+  fingerprintChanged: { Icon: ShieldAlert, iconClass: 'text-status-negative', tooltipKey: 'e2ee.status.fingerprintChanged' },
+  verified: { Icon: Lock, iconClass: 'text-status-positive', tooltipKey: 'e2ee.status.verified' },
+  unverified: { Icon: Lock, iconClass: 'text-status-warning', tooltipKey: 'e2ee.status.unverified' },
   // Not neutral grey: we've encrypted with this peer before
-  plaintextAgain: { Icon: LockOpen, iconClass: 'text-yellow-600 dark:text-yellow-400', tooltipKey: 'e2ee.status.plaintextAgain' },
+  plaintextAgain: { Icon: LockOpen, iconClass: 'text-status-warning', tooltipKey: 'e2ee.status.plaintextAgain' },
   off: { Icon: LockOpen, iconClass: 'text-muted-foreground', tooltipKey: 'e2ee.status.off' },
 };
 
@@ -62,11 +62,11 @@ const E2eeStatusButton = ({ channelName }: E2eeStatusButtonProps) => {
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
-                className="h-12 ml-2 shrink-0 group"
+                className="ml-1 h-9 w-9 shrink-0"
                 data-testid="e2ee-status-button"
                 aria-label={tooltip}
               >
-                <Icon className={`h-4 w-4 ${iconClass} group-hover:text-accent-foreground`} />
+                <Icon className={`h-4 w-4 ${iconClass}`} strokeWidth={1.75} />
               </Button>
             </PopoverTrigger>
           </TooltipTrigger>
