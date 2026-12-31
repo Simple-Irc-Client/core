@@ -21,7 +21,6 @@ import DmPresenceDot from '@features/dmPresence/components/DmPresenceDot';
 import AppVersion from './AppVersion';
 import ChannelIcon from './ChannelIcon';
 import UnreadBadge from './UnreadBadge';
-import ConnectionStatus from '@shared/components/ConnectionStatus';
 
 interface ChannelsProps {
   width?: number;
@@ -178,7 +177,6 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
               </Button>
             )}
           </div>
-          <ConnectionStatus />
           <div>
             {groupedChannels.map((group) => (
               <div key={group.category}>

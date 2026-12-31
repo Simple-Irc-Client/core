@@ -59,6 +59,17 @@ test.describe('Responsive layout on a phone', () => {
     await expect(channelNav.getByRole('button', { name: channel, exact: true })).toBeVisible();
   });
 
+  test('dark drawer backdrop preserves context and drawer content stays visible', async () => {
+    await page.locator('[data-avatar-button]').click();
+    await page.getByRole('menuitem', { name: 'Dark Mode' }).click();
+    await page.getByRole('button', { name: /toggle channels/i }).click();
+
+    const channelNav = page.getByTestId('channels-sidebar');
+    await expect(channelNav).toBeVisible();
+    await expect(channelNav.getByRole('button', { name: /close channels/i })).toBeVisible();
+    await expect(page.getByTestId('mobile-drawer-backdrop')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.32)');
+  });
+
   test('channels drawer has a backdrop that closes it', async () => {
     await page.getByRole('button', { name: /toggle channels/i }).click();
     const backdrop = page.getByTestId('mobile-drawer-backdrop');

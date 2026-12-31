@@ -24,6 +24,9 @@ test.describe('Reconnect', () => {
     await page.locator('#message-input').fill('/quit bye');
     await page.locator('#message-input').press('Enter');
     await expect(notConnected(page)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('disconnected-banner')).toBeVisible();
+    await expect(page.getByTestId('channels-sidebar').getByText('Not connected to server')).toHaveCount(0);
+    await expect(page.getByTestId('users-sidebar').getByText('Not connected to server')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Connect' }).click();
 

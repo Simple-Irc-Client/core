@@ -138,6 +138,14 @@ describe('Channels', () => {
       expect(container.firstChild).not.toHaveClass('hidden');
     });
 
+    it('should not duplicate the disconnected banner in the channel list', () => {
+      setupMocks({ isConnected: false });
+
+      render(<Channels />);
+
+      expect(screen.queryByText('main.chat.notConnected')).not.toBeInTheDocument();
+    });
+
     it('should render the app version at the bottom of the sidebar', () => {
       setupMocks({
         isChannelsDrawerOpen: true,

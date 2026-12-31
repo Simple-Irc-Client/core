@@ -27,9 +27,9 @@ interface BannerContent {
 }
 
 const TONE_CLASSES: Record<BannerContent['tone'], string> = {
-  info: 'border-status-info/20 bg-status-info/10 text-status-info',
-  warning: 'border-status-warning/20 bg-status-warning/10 text-status-warning',
-  danger: 'border-status-negative/20 bg-status-negative/10 text-status-negative',
+  info: 'border-status-info/20 bg-status-info-surface text-status-info',
+  warning: 'border-status-warning/20 bg-status-warning-surface text-status-warning',
+  danger: 'border-status-negative/20 bg-status-negative-surface text-status-negative',
 };
 
 const E2eeBanner = () => {

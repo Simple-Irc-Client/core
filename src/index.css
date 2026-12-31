@@ -206,8 +206,11 @@
   --color-control-pressed: var(--control-pressed);
   --color-status-positive: var(--status-positive);
   --color-status-warning: var(--status-warning);
+  --color-status-warning-surface: var(--status-warning-surface);
   --color-status-negative: var(--status-negative);
+  --color-status-negative-surface: var(--status-negative-surface);
   --color-status-info: var(--status-info);
+  --color-status-info-surface: var(--status-info-surface);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -258,8 +261,11 @@
   --control-pressed: color-mix(in oklab, var(--primary) 22%, var(--background));
   --status-positive: #247500;
   --status-warning: #8a4b00;
+  --status-warning-surface: color-mix(in oklab, var(--status-warning) 10%, var(--surface-content));
   --status-negative: #b42318;
+  --status-negative-surface: color-mix(in oklab, var(--status-negative) 10%, var(--surface-content));
   --status-info: #391dd8;
+  --status-info-surface: color-mix(in oklab, var(--status-info) 10%, var(--surface-content));
   --shadow-well: inset 0 1px 2px rgb(20 15 30 / 0.06);
   --shadow-floating: 0 12px 32px rgb(20 15 30 / 0.16), 0 2px 8px rgb(20 15 30 / 0.08);
   /* Message colors - light mode */
@@ -323,7 +329,7 @@
   color-scheme: dark;
   --surface-chrome: color-mix(in oklab, var(--background) 96%, var(--foreground));
   --surface-floating: color-mix(in oklab, var(--popover) 94%, transparent);
-  --surface-veil: rgb(0 0 0 / 0.55);
+  --surface-veil: rgb(0 0 0 / 0.32);
   --status-positive: #8fc98f;
   --status-warning: #e9a23b;
   --status-negative: #f47c6f;
@@ -362,8 +368,8 @@
   --accent: oklch(0.55 0.28 280); /* Brighter purple for dark mode - ACCENT */
   --accent-foreground: oklch(0.99 0 0);
   --destructive: oklch(0.6 0.24 25);
-  --border: oklch(0.25 0.02 280);
-  --input: oklch(0.25 0.02 280);
+  --border: oklch(0.42 0.01 280);
+  --input: oklch(0.42 0.01 280);
   --ring: oklch(0.68 0.17 125);
   --chart-1: oklch(0.68 0.17 125); /* Green */
   --chart-2: oklch(0.55 0.28 280); /* Purple */
@@ -376,7 +382,7 @@
   --sidebar-primary-foreground: oklch(0.13 0.015 280);
   --sidebar-accent: oklch(0.55 0.28 280);
   --sidebar-accent-foreground: oklch(0.99 0 0);
-  --sidebar-border: oklch(0.25 0.02 280);
+  --sidebar-border: oklch(0.42 0.01 280);
   --sidebar-ring: oklch(0.68 0.17 125);
 }
 

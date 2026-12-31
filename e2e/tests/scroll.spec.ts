@@ -135,6 +135,40 @@ test.describe('Scroll behavior', () => {
     expect(await isLogAtBottom()).toBe(true);
   });
 
+  test('the disconnected banner stays opaque while messages scroll underneath', async () => {
+    const chatLog = page.getByTestId('chat-log');
+    await fillLog('Earlier line');
+    await page.locator('#message-input').fill('/quit bye');
+    await page.locator('#message-input').press('Enter');
+    const banner = page.getByTestId('disconnected-banner');
+    await expect(banner).toBeVisible();
+
+    await chatLog.evaluate((log) => new Promise<void>((resolve) => {
+      log.addEventListener('scroll', () => resolve(), { once: true });
+      log.scrollTop = 200;
+    }));
+
+    expect(await page.evaluate(() => {
+      const bannerElement = document.querySelector<HTMLElement>('[data-testid="disconnected-banner"]');
+      if (!bannerElement) { throw new Error('Disconnected banner is missing'); }
+      const bannerRect = bannerElement.getBoundingClientRect();
+      return [...document.querySelectorAll('.sic-msg')].some((message) => {
+        const rect = message.getBoundingClientRect();
+        return rect.bottom > bannerRect.top && rect.top < bannerRect.bottom;
+      });
+    })).toBe(true);
+    expect(await banner.evaluate((element) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext('2d');
+      if (!context) { throw new Error('Canvas is unavailable'); }
+      context.fillStyle = getComputedStyle(element).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return context.getImageData(0, 0, 1, 1).data[3];
+    })).toBe(255);
+  });
+
   test('auto-scroll stays at bottom when async media loads after new messages', async () => {
     const chatLog = page.getByTestId('chat-log');
 

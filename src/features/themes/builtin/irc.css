@@ -136,8 +136,8 @@
   --accent: #ebe8e1;
   --accent-foreground: #141311;
   --destructive: #f47c6f;
-  --border: #34322d;
-  --input: #34322d;
+  --border: #55514a;
+  --input: #55514a;
   --ring: #a597ff;
   --chart-1: #f29a45;
   --chart-2: #a597ff;
@@ -150,7 +150,7 @@
   --sidebar-primary-foreground: #141311;
   --sidebar-accent: #ebe8e1;
   --sidebar-accent-foreground: #141311;
-  --sidebar-border: #34322d;
+  --sidebar-border: #55514a;
   --sidebar-ring: #a597ff;
 
   --msg-server-from: #ebe8e1;

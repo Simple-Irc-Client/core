@@ -7,7 +7,7 @@ const DisconnectedBanner = () => {
   const { t } = useTranslation();
   const isConnecting = useSettingsStore((state) => state.isConnecting);
   return (
-    <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-center gap-1.5 border-b border-status-warning/20 bg-status-warning/10 px-4 py-2.5 text-xs text-status-warning">
+    <div role="status" aria-live="polite" data-testid="disconnected-banner" className="flex flex-wrap items-center justify-center gap-1.5 border-b border-status-warning/20 bg-status-warning-surface px-4 py-2.5 text-xs text-status-warning">
       <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>{t('main.chat.notConnected')}</span>
       <button
