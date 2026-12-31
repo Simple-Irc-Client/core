@@ -196,6 +196,18 @@
   --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface-content: var(--surface-content);
+  --color-surface-sidebar: var(--surface-sidebar);
+  --color-surface-chrome: var(--surface-chrome);
+  --color-surface-floating: var(--surface-floating);
+  --color-surface-veil: var(--surface-veil);
+  --color-control-hover: var(--control-hover);
+  --color-control-selected: var(--control-selected);
+  --color-control-pressed: var(--control-pressed);
+  --color-status-positive: var(--status-positive);
+  --color-status-warning: var(--status-warning);
+  --color-status-negative: var(--status-negative);
+  --color-status-info: var(--status-info);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -235,6 +247,21 @@
      those native widgets stay light-styled even on a dark background. */
   color-scheme: light;
   --radius: 0.625rem;
+  /* Semantic surfaces fall back to the original palette so custom themes keep working. */
+  --surface-content: var(--background);
+  --surface-sidebar: var(--sidebar);
+  --surface-chrome: color-mix(in oklab, var(--background) 96%, var(--foreground));
+  --surface-floating: color-mix(in oklab, var(--popover) 94%, transparent);
+  --surface-veil: rgb(15 12 20 / 0.38);
+  --control-hover: var(--muted);
+  --control-selected: color-mix(in oklab, var(--primary) 14%, var(--background));
+  --control-pressed: color-mix(in oklab, var(--primary) 22%, var(--background));
+  --status-positive: #247500;
+  --status-warning: #8a4b00;
+  --status-negative: #b42318;
+  --status-info: #391dd8;
+  --shadow-well: inset 0 1px 2px rgb(20 15 30 / 0.06);
+  --shadow-floating: 0 12px 32px rgb(20 15 30 / 0.16), 0 2px 8px rgb(20 15 30 / 0.08);
   /* Message colors - light mode */
   --msg-server-from: #000000;
   --msg-server-to: #2e7d32;
@@ -244,18 +271,18 @@
      Kept distinct from --msg-default (pure black, classic/debug views) so the
      name/body hierarchy survives WebKitGTK's heavier text rendering. */
   --msg-body: #3a3a47;
-  --msg-join: #009300;
-  --msg-part: #4733FF;
-  --msg-quit: #00007F;
-  --msg-kick: #00007F;
-  --msg-mode: #009300;
-  --msg-notice: #0066FF;
+  --msg-join: #247500;
+  --msg-part: #4733ff;
+  --msg-quit: #57534b;
+  --msg-kick: #b42318;
+  --msg-mode: #247500;
+  --msg-notice: #0066ff;
   --msg-info: #666666;
   --msg-me: #800080;
-  --msg-error: #ff0000;
+  --msg-error: #b42318;
   /* Green, matching --msg-join — the DM/mention highlight moved off green
      (see --msg-highlight) so this can own it without being confused for it. */
-  --msg-e2ee: #009300;
+  --msg-e2ee: #247500;
   /* The mention/DM highlight tint — its own variable rather than --secondary
      (that orange read too close to --msg-error's red once tinted). */
   --msg-highlight: #f5a623;
@@ -294,22 +321,31 @@
 
 .dark {
   color-scheme: dark;
+  --surface-chrome: color-mix(in oklab, var(--background) 96%, var(--foreground));
+  --surface-floating: color-mix(in oklab, var(--popover) 94%, transparent);
+  --surface-veil: rgb(0 0 0 / 0.55);
+  --status-positive: #8fc98f;
+  --status-warning: #e9a23b;
+  --status-negative: #f47c6f;
+  --status-info: #a597ff;
+  --shadow-well: inset 0 1px 2px rgb(0 0 0 / 0.28);
+  --shadow-floating: 0 12px 32px rgb(0 0 0 / 0.42), 0 2px 8px rgb(0 0 0 / 0.24);
   /* Message colors - dark mode */
-  --msg-server-from: #b8b8d0;
-  --msg-server-to: #7aaa7a;
-  --msg-time: #444466;
-  --msg-default: #b8b8d0;
-  --msg-body: #b8b8d0;
-  --msg-join: #5a8a5a;
-  --msg-part: #7a6a8a;
-  --msg-quit: #6a6a8a;
-  --msg-kick: #8a5a5a;
-  --msg-mode: #6a8a6a;
-  --msg-notice: #6e9ecf;
-  --msg-info: #55557a;
-  --msg-me: #c47ea0;
-  --msg-error: #b05555;
-  --msg-e2ee: #5a8a5a;
+  --msg-server-from: #c7c7dc;
+  --msg-server-to: #8fc98f;
+  --msg-time: #9b9bb5;
+  --msg-default: #c7c7dc;
+  --msg-body: #c7c7dc;
+  --msg-join: #8fc98f;
+  --msg-part: #b7a4d8;
+  --msg-quit: #aaaac4;
+  --msg-kick: #e39a9a;
+  --msg-mode: #9fc49f;
+  --msg-notice: #9dbbdc;
+  --msg-info: #9b9bb5;
+  --msg-me: #d99ae0;
+  --msg-error: #f47c6f;
+  --msg-e2ee: #8fc98f;
   --msg-highlight: #cc9a3d;
   --background: oklch(0.13 0.015 280); /* Deep neutral dark */
   --foreground: oklch(0.92 0.01 264); /* Soft white */
@@ -585,4 +621,38 @@
 /* `?background=none`: the site embedding the wizard shows through it (see WizardPage) */
 html[data-transparent-page] body {
   background: transparent;
+}
+
+/* Floating surfaces stay opaque when the engine cannot composite backdrop filters. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --surface-floating: var(--popover);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface-floating: var(--popover);
+    --surface-veil: rgb(15 12 20 / 0.72);
+  }
+}
+
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  scroll-behavior: auto !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) *,
+  :root:not([data-motion='full']) *::before,
+  :root:not([data-motion='full']) *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

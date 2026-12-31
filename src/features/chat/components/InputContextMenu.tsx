@@ -135,10 +135,10 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
   };
 
   const itemClass = (disabled: boolean) =>
-    `px-3 py-1.5 text-sm rounded-sm cursor-default select-none outline-hidden ${
+    `rounded-md px-3 py-2 text-sm cursor-default select-none outline-none transition-colors ${
       disabled
         ? 'opacity-50 pointer-events-none'
-        : 'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground'
+        : 'hover:bg-control-hover hover:text-foreground focus:bg-control-selected focus:text-foreground active:bg-control-pressed'
     }`;
 
   return (
@@ -148,12 +148,12 @@ export const InputContextMenu = ({ contextMenuPosition, hasSelection, hasContent
       tabIndex={-1}
       onMouseDown={(e) => e.preventDefault()}
       onKeyDown={handleMenuKeyDown}
-      className="fixed z-100 min-w-32 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-hidden"
+      className="fixed z-100 min-w-32 origin-top-left animate-in fade-in-0 zoom-in-95 rounded-lg border bg-surface-floating p-1.5 text-popover-foreground shadow-[var(--shadow-floating)] backdrop-blur-xl outline-none duration-150"
       style={{ left: `${clamped.x}px`, top: `${clamped.y}px` }}
     >
       {items.map((item, index) => (
         <div key={item.label}>
-          {item.separatorBefore && <div className="-mx-1 my-1 h-px bg-muted" />}
+          {item.separatorBefore && <div className="-mx-1 my-1 h-px bg-border" />}
           <div
             ref={(el) => { itemRefs.current[index] = el; }}
             role="menuitem"
