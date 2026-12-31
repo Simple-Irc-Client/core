@@ -11,7 +11,6 @@ import { cn, isSafeCssColor, ensureReadableColor } from '@shared/lib/utils';
 import { useThemeBackgroundStore } from '@features/themes/themeBackground';
 import Avatar from '@shared/components/Avatar';
 import { Button } from '@shared/components/ui/button';
-import ConnectionStatus from '@shared/components/ConnectionStatus';
 
 const getModeIcons = (flags: string[], userModes: UserMode[]) => {
   if (flags.length === 0 || userModes.length === 0) { return null; }
@@ -139,16 +138,16 @@ const Users = ({ width = defaultUsersWidth }: UsersProps) => {
   return (
     <aside
       data-testid="users-sidebar"
+      data-mobile-drawer="users"
       aria-label={t('main.users.title')}
       className={cn(
-        'overflow-y-auto border-l border-border bg-surface-sidebar pt-safe pr-safe',
-        !isUsersDrawerOpen && 'hidden lg:block',
-        isUsersDrawerOpen && 'absolute right-0 top-0 bottom-0 z-20 lg:relative lg:z-auto',
+        'shrink-0 overflow-y-auto border-l border-border bg-surface-sidebar pt-safe pr-safe max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[var(--shadow-floating)] max-lg:transition-transform max-lg:duration-200',
+        isUsersDrawerOpen ? 'max-lg:visible max-lg:translate-x-0' : 'max-lg:invisible max-lg:translate-x-full',
       )}
       style={{ width: `${width}px`, minWidth: `${defaultUsersWidth}px` }}
     >
       <div>
-        <div className="flex h-12 items-center justify-between border-b border-border bg-surface-chrome px-4">
+        <div data-drawer-gesture-handle className="flex h-12 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
           <h3 className={`${fontSizeClass} font-semibold uppercase tracking-wider`}>{t('main.users.title')} <span className="text-muted-foreground font-normal">({users.length})</span></h3>
           {isUsersDrawerOpen && (
             <Button variant="ghost" onClick={toggleUsersDrawer} className="h-8 w-8 p-0 lg:hidden" aria-label={t('main.users.closeDrawer')}>
@@ -156,7 +155,6 @@ const Users = ({ width = defaultUsersWidth }: UsersProps) => {
             </Button>
           )}
         </div>
-        <ConnectionStatus />
         <div className="space-y-0.5 py-1">
           {users.map((user) => (
             <UserRow

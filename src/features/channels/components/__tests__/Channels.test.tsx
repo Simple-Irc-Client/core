@@ -126,7 +126,7 @@ describe('Channels', () => {
       expect(screen.getByText('main.channels.title')).toBeInTheDocument();
     });
 
-    it('should have hidden class when drawer is closed', () => {
+    it('should keep a closed mobile drawer mounted but invisible', () => {
       setupMocks({
         isChannelsDrawerOpen: false,
         openChannelsShort: [createChannel({ name: '#general' })],
@@ -134,8 +134,8 @@ describe('Channels', () => {
 
       const { container } = render(<Channels />);
 
-      // When drawer is closed, the container should have 'hidden' class (visible only on lg+)
-      expect(container.firstChild).toHaveClass('hidden');
+      expect(container.firstChild).toHaveClass('max-lg:invisible', 'max-lg:-translate-x-full');
+      expect(container.firstChild).not.toHaveClass('hidden');
     });
 
     it('should render the app version at the bottom of the sidebar', () => {

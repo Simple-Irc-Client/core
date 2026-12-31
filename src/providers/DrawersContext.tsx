@@ -5,6 +5,7 @@ export interface DrawersContextProps {
   isUsersDrawerOpen: boolean;
   toggleChannelsDrawer: () => void;
   toggleUsersDrawer: () => void;
+  closeDrawers: () => void;
 }
 
 export const DrawersContext = createContext<DrawersContextProps | null>(null);

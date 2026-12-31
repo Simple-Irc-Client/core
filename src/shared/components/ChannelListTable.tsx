@@ -128,7 +128,7 @@ const ChannelListTable = ({
                   key={channel.name}
                   role="button"
                   tabIndex={0}
-                  className="cursor-pointer hover:bg-muted/50"
+                  className="cursor-pointer outline-none transition-colors hover:bg-control-hover focus-visible:bg-control-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-control-pressed"
                   onClick={() => handleRowClick(channel.name)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {

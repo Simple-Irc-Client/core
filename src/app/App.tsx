@@ -13,10 +13,15 @@ import { handleNoContextMenu } from '@shared/components/GlobalInputContextMenu';
 
 function App() {
   const isDarkMode = useSettingsStore((state) => state.isDarkMode);
+  const motionPreference = useSettingsStore((state) => state.motionPreference);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
+
+  useEffect(() => {
+    document.documentElement.dataset.motion = motionPreference;
+  }, [motionPreference]);
 
   return (
     // Must wrap ContextMenu too: React bubbles through the component tree, not Radix's portal DOM

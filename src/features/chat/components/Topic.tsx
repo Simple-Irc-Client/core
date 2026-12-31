@@ -21,6 +21,7 @@ import ChannelSettingsButton from '@features/channels/components/ChannelSettings
 import E2eeStatusButton from '@features/e2ee/components/E2eeStatusButton';
 import ChannelEncryptionHint from '@features/e2ee/components/ChannelEncryptionHint';
 import { openMessageSearch } from '@features/shortcuts/store/shortcuts';
+import { cn } from '@shared/lib/utils';
 
 const TOPIC_EDIT_FLAGS = new Set(['q', 'a', 'o']);
 
@@ -119,11 +120,15 @@ const Topic = () => {
 
   return (
     <div className="flex min-h-12 min-w-0 items-center gap-1 border-b border-border bg-surface-chrome pt-safe pl-safe-4 pr-safe-4">
-      {!isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={toggleChannelsDrawer} className="mr-1 h-9 w-9 shrink-0 lg:hidden" aria-label={t('main.topic.toggleChannels')}>
-          <Menu className="h-4 w-4" />
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        data-drawer-trigger="channels"
+        onClick={toggleChannelsDrawer}
+        className={cn('mr-1 h-9 w-9 shrink-0 lg:hidden', isAnyDrawerOpen && 'hidden')}
+        aria-label={t('main.topic.toggleChannels')}
+      >
+        <Menu className="h-4 w-4" />
+      </Button>
       <span data-testid="chat-header-name" className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
         {currentChannelName}
       </span>
@@ -148,8 +153,14 @@ const Topic = () => {
       {!isDebugChannel && !isAnyDrawerOpen && <ChannelSettingsButton channelName={currentChannelName} />}
       {currentChannelCategory === 'priv' && !isAnyDrawerOpen && <E2eeStatusButton channelName={currentChannelName} />}
       {currentChannelCategory === 'channel' && !isAnyDrawerOpen && <ChannelEncryptionHint />}
-      {showUsersToggle && !isAnyDrawerOpen && (
-        <Button variant="ghost" onClick={toggleUsersDrawer} className="h-9 w-9 shrink-0 lg:hidden" aria-label={t('main.topic.toggleUsers')}>
+      {showUsersToggle && (
+        <Button
+          variant="ghost"
+          data-drawer-trigger="users"
+          onClick={toggleUsersDrawer}
+          className={cn('h-9 w-9 shrink-0 lg:hidden', isAnyDrawerOpen && 'hidden')}
+          aria-label={t('main.topic.toggleUsers')}
+        >
           <Users className="h-4 w-4" />
         </Button>
       )}

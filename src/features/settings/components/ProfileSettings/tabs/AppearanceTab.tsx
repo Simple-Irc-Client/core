@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/app/i18n';
 import { languages, type LanguageSetting } from '@/config/languages';
-import { type Density, type FontSize, type TimeFormat, useSettingsStore } from '@features/settings/store/settings';
+import { type Density, type FontSize, type MotionPreference, type TimeFormat, useSettingsStore } from '@features/settings/store/settings';
 import { type MembershipEventsDisplay } from '@features/chat/membershipEvents';
 import { isBuiltinTheme } from '@features/themes/builtinThemes';
 import { getThemeList } from '@features/themes/themeSelectors';
@@ -29,6 +29,12 @@ const TIME_FORMATS: { format: TimeFormat; label: string }[] = [
 const DENSITIES: { density: Density; label: string }[] = [
   { density: 'comfortable', label: 'profileSettings.densityComfortable' },
   { density: 'compact', label: 'profileSettings.densityCompact' },
+];
+
+const MOTION_PREFERENCES: { preference: MotionPreference; label: string }[] = [
+  { preference: 'system', label: 'profileSettings.motionSystem' },
+  { preference: 'full', label: 'profileSettings.motionFull' },
+  { preference: 'reduced', label: 'profileSettings.motionReduced' },
 ];
 
 const MEMBERSHIP_EVENTS: { display: MembershipEventsDisplay; label: string }[] = [
@@ -60,6 +66,8 @@ const AppearanceTab = () => {
   const setShowSeconds = useSettingsStore((state) => state.setShowSeconds);
   const density = useSettingsStore((state) => state.density);
   const setDensity = useSettingsStore((state) => state.setDensity);
+  const motionPreference = useSettingsStore((state) => state.motionPreference);
+  const setMotionPreference = useSettingsStore((state) => state.setMotionPreference);
   const showLag = useSettingsStore((state) => state.showLag);
   const setShowLag = useSettingsStore((state) => state.setShowLag);
   const [themeDialog, setThemeDialog] = useState<{
@@ -181,6 +189,25 @@ const AppearanceTab = () => {
               {t(label)}
             </Button>
           ))}
+        </div>
+      </div>
+      <div className={SETTING_ROW}>
+        <Label id="motion-preference-label" className={SETTING_LABEL}>
+          {t('profileSettings.motionPreference')}
+        </Label>
+        <div className="col-span-full sm:col-span-3">
+          <Select value={motionPreference} onValueChange={(value) => setMotionPreference(value as MotionPreference)}>
+            <SelectTrigger data-testid="motion-preference-select" aria-labelledby="motion-preference-label">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MOTION_PREFERENCES.map(({ preference, label }) => (
+                <SelectItem key={preference} value={preference} data-testid={`motion-${preference}`}>
+                  {t(label)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
       <div className={SETTING_ROW}>

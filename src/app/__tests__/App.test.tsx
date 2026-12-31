@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import App from '../App';
 import { useContextMenuActions } from '@/providers/ContextMenuContext';
+import { useSettingsStore } from '@features/settings/store/settings';
 
 // Regression coverage for a bug where right-clicking *inside* our own already-open
 // context menu (e.g. a submenu trigger) fell through to the native OS/WebView
@@ -39,6 +40,16 @@ vi.mock('@/layouts/MainLayout', () => ({
     );
   },
 }));
+
+describe('App motion preference', () => {
+  it.each(['system', 'full', 'reduced'] as const)('applies the %s preference to the root element', (preference) => {
+    useSettingsStore.setState({ motionPreference: preference });
+
+    render(<App />);
+
+    expect(document.documentElement).toHaveAttribute('data-motion', preference);
+  });
+});
 
 describe('App context menu suppression', () => {
   it('prevents the native context menu when right-clicking inside the already-open custom menu', () => {

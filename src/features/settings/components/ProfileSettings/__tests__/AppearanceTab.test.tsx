@@ -42,6 +42,7 @@ describe('AppearanceTab', () => {
       customThemes: {},
       builtinThemeOverrides: {},
       fontSize: 'medium',
+      motionPreference: 'system',
       hideAvatarsInUsersList: false,
     });
   });
@@ -577,6 +578,31 @@ describe('AppearanceTab', () => {
 
       expect(useSettingsStore.getState().density).toBe('compact');
       expect(screen.getByTestId('density-compact')).toHaveAttribute('aria-pressed', 'true');
+    });
+  });
+
+  describe('Interface motion', () => {
+    it('should follow the system by default and allow reduced motion', async () => {
+      const user = userEvent.setup();
+      render(<AppearanceTab />);
+
+      expect(screen.getByTestId('motion-preference-select')).toHaveTextContent('profileSettings.motionSystem');
+
+      await user.click(screen.getByTestId('motion-preference-select'));
+      await user.click(screen.getByTestId('motion-reduced'));
+
+      expect(useSettingsStore.getState().motionPreference).toBe('reduced');
+      expect(screen.getByTestId('motion-preference-select')).toHaveTextContent('profileSettings.motionReduced');
+    });
+
+    it('should allow full motion to be selected explicitly', async () => {
+      const user = userEvent.setup();
+      render(<AppearanceTab />);
+
+      await user.click(screen.getByTestId('motion-preference-select'));
+      await user.click(screen.getByTestId('motion-full'));
+
+      expect(useSettingsStore.getState().motionPreference).toBe('full');
     });
   });
 

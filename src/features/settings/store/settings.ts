@@ -46,6 +46,9 @@ export interface TimeSettings {
 /** How tightly the chat lays out its messages */
 export type Density = 'comfortable' | 'compact';
 
+/** How much interface motion the user wants; system follows the OS setting. */
+export type MotionPreference = 'system' | 'full' | 'reduced';
+
 /** The choices of how long without a sent message sets the user away; 0 never does */
 export const AUTO_AWAY_MINUTES = [0, 5, 15, 30, 60] as const;
 export type AutoAwayMinutes = (typeof AUTO_AWAY_MINUTES)[number];
@@ -113,6 +116,7 @@ export interface SettingsStore {
   timeFormat: TimeFormat;
   showSeconds: boolean; // Message times show seconds in every theme
   density: Density;
+  motionPreference: MotionPreference;
   showLag: boolean; // The lag next to the network name
   autoAwayMinutes: AutoAwayMinutes;
   autoAwayMessage: string; // The away message auto-away sets; empty for the default one
@@ -174,6 +178,7 @@ export interface SettingsStore {
   setTimeFormat: (timeFormat: TimeFormat) => void;
   setShowSeconds: (showSeconds: boolean) => void;
   setDensity: (density: Density) => void;
+  setMotionPreference: (preference: MotionPreference) => void;
   setShowLag: (showLag: boolean) => void;
   setAutoAwayMinutes: (minutes: AutoAwayMinutes) => void;
   setAutoAwayMessage: (message: string) => void;
@@ -243,6 +248,7 @@ export const useSettingsStore = create<SettingsStore>()(
     timeFormat: '24h',
     showSeconds: false,
     density: 'comfortable',
+    motionPreference: 'system',
     showLag: true,
     autoAwayMinutes: 15,
     autoAwayMessage: '',
@@ -465,6 +471,9 @@ export const useSettingsStore = create<SettingsStore>()(
     setDensity: (density: Density): void => {
       set(() => ({ density }));
     },
+    setMotionPreference: (preference: MotionPreference): void => {
+      set(() => ({ motionPreference: preference }));
+    },
     setShowLag: (showLag: boolean): void => {
       set(() => ({ showLag }));
     },
@@ -480,7 +489,7 @@ export const useSettingsStore = create<SettingsStore>()(
   }),
   {
     name: 'sic-settings',
-    version: 4,
+    version: 5,
     migrate: (persisted, version) => {
       const state = persisted as Record<string, unknown>;
       if (version < 2) {
@@ -505,6 +514,9 @@ export const useSettingsStore = create<SettingsStore>()(
         }
         state.customThemes = {};
         state.builtinThemeOverrides = {};
+      }
+      if (version < 5 && state.motionPreference !== 'system' && state.motionPreference !== 'full' && state.motionPreference !== 'reduced') {
+        state.motionPreference = 'system';
       }
       return persisted as SettingsStore;
     },
@@ -531,6 +543,7 @@ export const useSettingsStore = create<SettingsStore>()(
       timeFormat: state.timeFormat,
       showSeconds: state.showSeconds,
       density: state.density,
+      motionPreference: state.motionPreference,
       showLag: state.showLag,
       autoAwayMinutes: state.autoAwayMinutes,
       autoAwayMessage: state.autoAwayMessage,
@@ -840,6 +853,10 @@ export const setE2eeEnabled = (enabled: boolean): void => {
 
 export const getE2eeEnabled = (): boolean => {
   return useSettingsStore.getState().e2eeEnabled;
+};
+
+export const setMotionPreference = (preference: MotionPreference): void => {
+  useSettingsStore.getState().setMotionPreference(preference);
 };
 
 export const setFontSize = (fontSize: FontSize): void => {

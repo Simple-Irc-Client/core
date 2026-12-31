@@ -35,6 +35,15 @@ describe('DrawersProvider', () => {
     expect(result.current).toMatchObject({ isChannelsDrawerOpen: false, isUsersDrawerOpen: false });
   });
 
+  it('should close both drawers explicitly', () => {
+    const { result } = renderDrawers();
+
+    act(() => result.current.toggleChannelsDrawer());
+    act(() => result.current.closeDrawers());
+
+    expect(result.current).toMatchObject({ isChannelsDrawerOpen: false, isUsersDrawerOpen: false });
+  });
+
   it('should close an open drawer on Back, and stay in the app', () => {
     const pushState = vi.spyOn(history, 'pushState');
     const { result } = renderDrawers();

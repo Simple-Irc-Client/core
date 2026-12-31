@@ -125,7 +125,7 @@ const ListsTab = ({ channelName }: ListsTabProps) => {
         </div>
       ) : (
         <div className="border rounded-md">
-          <div className="grid grid-cols-[1fr_40px] sm:grid-cols-[1fr_100px_100px_40px] gap-2 p-2 border-b bg-muted text-sm font-medium">
+          <div className="grid grid-cols-[1fr_40px] gap-2 border-b bg-surface-chrome p-2 text-sm font-medium sm:grid-cols-[1fr_100px_100px_40px]">
             <div>{t('channelSettings.lists.mask')}</div>
             <div className="hidden sm:block">{t('channelSettings.lists.setBy')}</div>
             <div className="hidden sm:block">{t('channelSettings.lists.date')}</div>

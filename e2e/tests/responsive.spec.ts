@@ -59,6 +59,50 @@ test.describe('Responsive layout on a phone', () => {
     await expect(channelNav.getByRole('button', { name: channel, exact: true })).toBeVisible();
   });
 
+  test('channels drawer has a backdrop that closes it', async () => {
+    await page.getByRole('button', { name: /toggle channels/i }).click();
+    const backdrop = page.getByTestId('mobile-drawer-backdrop');
+    await expect(backdrop).toBeVisible();
+    await expect(backdrop).toHaveAttribute('data-state', 'open');
+
+    await page.mouse.click(370, 300);
+
+    await expect(page.getByTestId('channels-sidebar')).not.toBeVisible();
+    await expect(backdrop).toHaveAttribute('data-state', 'closed');
+  });
+
+  test('Escape closes the drawer and restores focus to its trigger', async () => {
+    const toggle = page.getByRole('button', { name: /toggle channels/i });
+    await toggle.click();
+    const closeButton = page.getByRole('button', { name: /close channels/i });
+    await expect(closeButton).toBeFocused();
+
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByTestId('channels-sidebar')).not.toBeVisible();
+    await expect(toggle).toBeFocused();
+  });
+
+  test('touch drag follows the finger and a flick closes the channels drawer', async ({ browserName }) => {
+    test.skip(browserName !== 'chromium', 'CDP touch input is Chromium-specific');
+    await page.getByRole('button', { name: /toggle channels/i }).click();
+    const drawer = page.getByTestId('channels-sidebar');
+    await page.waitForFunction(() => {
+      const element = document.querySelector('[data-mobile-drawer="channels"]');
+      return element?.getAttribute('role') === 'dialog' && element.getAnimations().length === 0 && Math.abs(element.getBoundingClientRect().x) < 0.5;
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 20 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100, y: 20 }] });
+    await expect.poll(() => drawer.evaluate((element) => element.style.transform)).toBe('translateX(-20px)');
+
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(drawer).not.toHaveAttribute('role', 'dialog');
+    await expect(page.getByTestId('mobile-drawer-backdrop')).toHaveAttribute('data-state', 'closed');
+  });
+
   test('channels drawer shows the app version at the bottom', async () => {
     const channelNav = page.getByTestId('channels-sidebar');
     await page.getByRole('button', { name: /toggle channels/i }).click();

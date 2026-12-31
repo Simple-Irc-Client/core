@@ -623,22 +623,24 @@ describe('Topic', () => {
       expect(screen.getByRole('textbox')).toBeInTheDocument();
     });
 
-    it('should hide all drawer buttons when channels drawer is open (close button is inside drawer)', () => {
+    it('should keep drawer triggers mounted but hidden when channels drawer is open', () => {
       setupMocks({ topic: 'Test Topic', userFlags: ['o'], isChannelsDrawerOpen: true });
 
       render(<Topic />);
 
-      const buttons = screen.queryAllByRole('button');
-      expect(buttons).toHaveLength(0); // No drawer buttons - close button is inside Channels drawer
+      expect(screen.getByRole('button', { name: 'main.topic.toggleChannels' })).toHaveClass('hidden');
+      expect(screen.getByRole('button', { name: 'main.topic.toggleUsers' })).toHaveClass('hidden');
+      expect(screen.queryByRole('button', { name: 'search.open' })).not.toBeInTheDocument();
     });
 
-    it('should hide all drawer buttons when users drawer is open (close button is inside drawer)', () => {
+    it('should keep drawer triggers mounted but hidden when users drawer is open', () => {
       setupMocks({ topic: 'Test Topic', userFlags: ['o'], isUsersDrawerOpen: true });
 
       render(<Topic />);
 
-      const buttons = screen.queryAllByRole('button');
-      expect(buttons).toHaveLength(0); // No drawer buttons - close button is inside Users drawer
+      expect(screen.getByRole('button', { name: 'main.topic.toggleChannels' })).toHaveClass('hidden');
+      expect(screen.getByRole('button', { name: 'main.topic.toggleUsers' })).toHaveClass('hidden');
+      expect(screen.queryByRole('button', { name: 'search.open' })).not.toBeInTheDocument();
     });
 
     it('should show both drawer buttons when no drawer is open', () => {

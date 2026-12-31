@@ -199,6 +199,31 @@ test.describe('Profile settings', () => {
     await expect(largeButton).toHaveAttribute('aria-pressed', 'false');
   });
 
+  test('motion preference follows the OS, can override it, and persists', async () => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openProfileSettings(page, 'appearance');
+
+    const html = page.locator('html');
+    const dialog = page.getByRole('dialog');
+    const transitionSeconds = () => dialog.evaluate((element) => Number.parseFloat(getComputedStyle(element).transitionDuration));
+    await expect(html).toHaveAttribute('data-motion', 'system');
+    expect(await transitionSeconds()).toBeLessThan(0.001);
+
+    const select = page.getByTestId('motion-preference-select');
+    await select.click();
+    await page.getByTestId('motion-full').click();
+    await expect(html).toHaveAttribute('data-motion', 'full');
+    expect(await transitionSeconds()).toBeGreaterThan(0.1);
+
+    await select.click();
+    await page.getByTestId('motion-reduced').click();
+    await expect(html).toHaveAttribute('data-motion', 'reduced');
+    expect(await transitionSeconds()).toBeLessThan(0.001);
+
+    await page.reload();
+    await expect(html).toHaveAttribute('data-motion', 'reduced');
+  });
+
   test('toggles hide avatars', async () => {
     // Open profile settings
     await openProfileSettings(page, 'appearance');

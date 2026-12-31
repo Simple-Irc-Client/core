@@ -10,6 +10,7 @@ import KeyboardShortcuts from '@features/shortcuts/components/KeyboardShortcuts'
 import { ResizeHandle } from '@shared/components/ui/resize-handle';
 import { channelsWidth as defaultChannelsWidth, usersWidth as defaultUsersWidth } from '@/config/theme';
 import { useSettingsStore } from '@features/settings/store/settings';
+import MobileDrawerLayer from '@shared/components/MobileDrawerLayer';
 
 function MainPage() {
   const { t } = useTranslation();
@@ -30,6 +31,7 @@ function MainPage() {
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-2 focus:bg-background focus:text-foreground">
         {t('a11y.skipToContent')}
       </a>
+      <MobileDrawerLayer />
       <Channels width={channelsWidth} />
       <ResizeHandle onResize={handleChannelsResize} direction="right" className="hidden lg:block" aria-label={t('a11y.resizeChannels')} />
       <main id="main-content" className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden bg-surface-content">

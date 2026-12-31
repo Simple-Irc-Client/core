@@ -40,14 +40,20 @@ export const DrawersProvider: FC<PropsWithChildren> = ({ children }) => {
     setChannelsOpen(false); // Close channels drawer when toggling users
   }, []);
 
+  const closeDrawers = useCallback((): void => {
+    setChannelsOpen(false);
+    setUsersOpen(false);
+  }, []);
+
   const value = useMemo(
     () => ({
       isChannelsDrawerOpen: isChannelsOpen,
       isUsersDrawerOpen: isUsersOpen,
       toggleChannelsDrawer,
       toggleUsersDrawer,
+      closeDrawers,
     }),
-    [isChannelsOpen, isUsersOpen, toggleChannelsDrawer, toggleUsersDrawer],
+    [isChannelsOpen, isUsersOpen, toggleChannelsDrawer, toggleUsersDrawer, closeDrawers],
   );
 
   return <DrawersContext.Provider value={value}>{children}</DrawersContext.Provider>;

@@ -780,6 +780,7 @@ describe('settings store', () => {
       setFontSize('large');
       setHideAvatarsInUsersList(true);
       setHideTypingIndicator(true);
+      useSettingsStore.getState().setMotionPreference('reduced');
       setFontFormatting({ bold: true });
 
       const stored = JSON.parse(localStorage.getItem('sic-settings') ?? '{}');
@@ -788,6 +789,7 @@ describe('settings store', () => {
       expect(stored.state.fontSize).toBe('large');
       expect(stored.state.hideAvatarsInUsersList).toBe(true);
       expect(stored.state.hideTypingIndicator).toBe(true);
+      expect(stored.state.motionPreference).toBe('reduced');
       expect(stored.state.fontFormatting.bold).toBe(true);
     });
 
@@ -806,6 +808,14 @@ describe('settings store', () => {
 
       expect(getCurrentNick()).toBe('SavedNick');
       expect(getHighlightWords()).toEqual([]);
+    });
+
+    it('should default motion to system when restoring settings saved before the preference existed', async () => {
+      localStorage.setItem('sic-settings', JSON.stringify({ state: { nick: 'SavedNick' }, version: 4 }));
+
+      await useSettingsStore.persist.rehydrate();
+
+      expect(useSettingsStore.getState().motionPreference).toBe('system');
     });
 
     it('should write nick and server to localStorage', () => {

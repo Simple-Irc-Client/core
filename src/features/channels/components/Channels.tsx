@@ -129,11 +129,11 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
   return (
     <nav
       data-testid="channels-sidebar"
+      data-mobile-drawer="channels"
       aria-label={t('main.channels.title')}
       className={cn(
-        'flex flex-col overflow-y-auto border-r border-border bg-surface-sidebar pt-safe pl-safe',
-        !isChannelsDrawerOpen && 'hidden lg:flex',
-        isChannelsDrawerOpen && 'absolute left-0 top-0 bottom-0 z-20 lg:relative lg:z-auto',
+        'flex shrink-0 flex-col overflow-y-auto border-r border-border bg-surface-sidebar pt-safe pl-safe max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-[var(--shadow-floating)] max-lg:transition-transform max-lg:duration-200',
+        isChannelsDrawerOpen ? 'max-lg:visible max-lg:translate-x-0' : 'max-lg:invisible max-lg:-translate-x-full',
       )}
       style={{
         width: `${width}px`,
@@ -141,7 +141,7 @@ const Channels = ({ width = defaultChannelsWidth }: ChannelsProps) => {
       }}
     >
       <div className="flex-1">
-          <div className="flex h-12 items-center justify-between border-b border-border bg-surface-chrome px-4">
+          <div data-drawer-gesture-handle className="flex h-12 touch-pan-y items-center justify-between border-b border-border bg-surface-chrome px-4">
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
               {networkIcon !== undefined && (
                 <span

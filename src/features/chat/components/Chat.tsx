@@ -141,7 +141,7 @@ const Chat = () => {
                 {showDateSeparator && <DateSeparator date={currentDate} fontSizeClass={fontSizeClass} />}
                 <MembershipEventsRow id={item.id} events={item.messages} expanded={expanded} onToggle={toggleRun} fontSizeClass={fontSizeClass} fold={fold} />
                 {expanded && item.messages.map((message) => (
-                  <div key={`message-${message.id}`} data-message-id={message.id}>
+                  <div key={`message-${message.id}`} data-message-id={message.id} className="animate-in fade-in-0 slide-in-from-top-1 duration-150">
                     {renderMessage(message, false)}
                   </div>
                 ))}
