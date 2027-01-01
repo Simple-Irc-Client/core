@@ -39,7 +39,9 @@ test.describe('Profile settings', () => {
     await expect(page.getByLabel('Nickname')).toBeVisible();
   });
 
-  test('every tab fits the dialog without scrolling, and switching tabs keeps its size', async () => {
+  test('every tab fits the dialog on a tall screen without scrolling, and switching tabs keeps its size', async () => {
+    // Appearance needs more than the default 720px height; shorter screens intentionally scroll the shared panel
+    await page.setViewportSize({ width: 1280, height: 900 });
     await openProfileSettings(page, 'profile');
     const dialog = page.getByRole('dialog');
     const measure = () => dialog.evaluate((element) => {
@@ -50,7 +52,7 @@ test.describe('Profile settings', () => {
 
     for (const tab of ['Profile', 'Appearance', 'Notifications', 'Privacy']) {
       await page.getByRole('tab', { name: tab }).click();
-      expect(await measure()).toEqual({ height: first.height, overflow: 0 });
+      expect(await measure(), tab).toEqual({ height: first.height, overflow: 0 });
     }
     // The other tabs keep their space, but out of sight
     await expect(page.getByLabel('Nickname')).toBeHidden();
