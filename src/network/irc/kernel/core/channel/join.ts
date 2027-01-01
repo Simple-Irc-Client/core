@@ -6,6 +6,7 @@ import { parseNick } from '@/network/irc/helpers';
 import { type IrcContext, type IrcHandlers } from '@/network/irc/kernel/context';
 import { requestChannelWho } from '@/network/irc/kernel/core/who';
 import { addMessage, replyWindow, showReply } from '@/network/irc/kernel/replies';
+import { showNumericReply } from '@/network/irc/kernel/unhandled';
 import { requestLatestHistory } from '@/network/irc/chatHistory';
 import { ircRequestMetadataList, ircSendRawMessage } from '@/network/irc/network';
 import { existChannel, getChannel, setAddMessage, setRenameChannel } from '@features/channels/store/channels';
@@ -25,6 +26,8 @@ const ERR_BANNEDFROMCHAN = '474';
 const ERR_BADCHANNELKEY = '475';
 const ERR_BADCHANMASK = '476';
 const ERR_NEEDREGGEDNICK = '477';
+// Chathispano refuses a JOIN with this non-standard numeric; the channel is in the trailing text
+const ERR_CHANNELACCESSDENIED = '496';
 // Not a standard numeric: a server outside the common IRCds refuses a JOIN with it
 const ERR_ALREADYINCHANNEL = '927';
 
@@ -203,5 +206,6 @@ export const handlers: IrcHandlers = {
   [ERR_CHANNELISFULL]: onRaw471,
   [ERR_BADCHANNELKEY]: onRaw475,
   [ERR_BADCHANMASK]: onRaw476,
+  [ERR_CHANNELACCESSDENIED]: showNumericReply,
   [ERR_ALREADYINCHANNEL]: onRaw927,
 };

@@ -3,6 +3,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { Kernel } from '@/network/irc/kernel';
+import { parseIrcRawMessage } from '@/network/irc/helpers';
+import { IrcContext } from '@/network/irc/kernel/context';
+import { ircHandlers } from '@/network/irc/kernel/registry';
 import * as settingsFile from '@features/settings/store/settings';
 import * as channelsFile from '@features/channels/store/channels';
 import * as usersFile from '@features/users/store/users';
@@ -11,6 +14,12 @@ import * as capabilitiesFile from '@/network/irc/capabilities';
 import { DEBUG_CHANNEL, STATUS_CHANNEL } from '@/config/config';
 import { ChannelCategory, MessageCategory } from '@shared/types';
 import { setupKernelTest, defaultUserModes } from '@/network/irc/kernel/__tests__/fixtures';
+
+const captureMessage = vi.fn();
+vi.mock('@sentry/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/react')>()),
+  captureMessage: (...args: unknown[]) => captureMessage(...args),
+}));
 
 describe('kernel core/channel/join', () => {
   setupKernelTest();
@@ -283,6 +292,25 @@ describe('kernel core/channel/join', () => {
     new Kernel({ type: 'raw', line: ':desktop-7nlcko7.local 927 Test #home :Already in the channel.' }).handle();
 
     expect(mockSetAddMessage).toHaveBeenLastCalledWith(expect.objectContaining({ target: '#current-channel', message: '#home: Już jesteś na tym kanale', category: MessageCategory.error }));
+  });
+
+  it('shows 496 as a join error without reporting it as unhandled', () => {
+    const mockSetAddMessage = vi.spyOn(channelsFile, 'setAddMessage').mockImplementation(() => {});
+    vi.spyOn(settingsFile, 'getCurrentChannelName').mockImplementation(() => '#current-channel');
+    captureMessage.mockClear();
+
+    const line = '@time=2026-12-17T17:24:36.322Z :aberdeen.chathispano.com 496 Het45CS :No tienes permitido el acceso al canal #castellon.';
+    const ctx = new IrcContext(parseIrcRawMessage(line), line);
+    const handler = ircHandlers.get('496');
+    if (handler === undefined) { throw new Error('No handler registered for numeric 496'); }
+    handler(ctx);
+
+    expect(mockSetAddMessage).toHaveBeenCalledWith(expect.objectContaining({
+      target: '#current-channel',
+      message: 'No tienes permitido el acceso al canal #castellon.',
+      category: MessageCategory.error,
+    }));
+    expect(captureMessage).not.toHaveBeenCalled();
   });
 
   it('test raw 477', () => {
