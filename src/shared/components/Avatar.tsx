@@ -29,7 +29,7 @@ const Avatar = ({ src, alt, fallback, className = '', onContextMenu }: AvatarPro
   return (
     <div className={`relative flex shrink-0 overflow-hidden rounded-full ${className}`} onContextMenu={onContextMenu}>
       {!isLoaded && (
-        <span className="flex h-full w-full items-center justify-center rounded-full bg-muted">
+        <span className="flex h-full w-full items-center justify-center rounded-full bg-muted dark:bg-muted-foreground/55 dark:text-foreground">
           {fallback}
         </span>
       )}

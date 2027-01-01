@@ -198,11 +198,18 @@ describe('Avatar', () => {
       expect(avatarDiv).toHaveClass('overflow-hidden');
     });
 
-    it('should render fallback with correct styling', () => {
+    it('keeps the light fallback muted and increases its contrast in dark mode', () => {
       render(<Avatar alt="TestUser" fallback="T" />);
 
       const fallback = screen.getByText('T');
-      expect(fallback).toHaveClass('flex', 'items-center', 'justify-center');
+      expect(fallback).toHaveClass(
+        'flex',
+        'items-center',
+        'justify-center',
+        'bg-muted',
+        'dark:bg-muted-foreground/55',
+        'dark:text-foreground',
+      );
     });
   });
 });

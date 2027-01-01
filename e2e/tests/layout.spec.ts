@@ -1,10 +1,60 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { connectViaWizard, testTag } from '../helpers';
+import { connectViaWizard, openProfileSettings, testTag } from '../helpers';
 
 let page: Page;
 let tag: string;
 
 const panelWidth = (testId: string): Promise<number> => page.getByTestId(testId).evaluate((panel) => panel.getBoundingClientRect().width);
+
+const setDarkMode = async (page: Page, dark: boolean): Promise<void> => {
+  const html = page.locator('html');
+  if (await html.evaluate((element) => element.classList.contains('dark')) !== dark) {
+    await page.locator('[data-avatar-button]').click();
+    await page.getByRole('menuitem', { name: dark ? 'Dark Mode' : 'Light Mode' }).click();
+  }
+  await expect(html).toHaveClass(dark ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+};
+
+const avatarFallbackContrast = (fallback: Locator): Promise<{ surface: number; letter: number }> =>
+  fallback.evaluate((element) => {
+    const composite = (foreground: string, background: string): [number, number, number] => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext('2d');
+      if (context === null) { throw new Error('Cannot measure colors without a canvas context'); }
+      context.fillStyle = background;
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = foreground;
+      context.fillRect(0, 0, 1, 1);
+      const pixel = context.getImageData(0, 0, 1, 1).data;
+      const red = pixel[0];
+      const green = pixel[1];
+      const blue = pixel[2];
+      if (red === undefined || green === undefined || blue === undefined) { throw new Error('Canvas pixel has no RGB values'); }
+      return [red, green, blue];
+    };
+    const linearChannel = (value: number): number => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = ([red, green, blue]: [number, number, number]): number =>
+      0.2126 * linearChannel(red) + 0.7152 * linearChannel(green) + 0.0722 * linearChannel(blue);
+    const contrast = (first: [number, number, number], second: [number, number, number]): number => {
+      const firstLuminance = luminance(first);
+      const secondLuminance = luminance(second);
+      return (Math.max(firstLuminance, secondLuminance) + 0.05) / (Math.min(firstLuminance, secondLuminance) + 0.05);
+    };
+
+    const composer = element.closest('[data-testid="message-composer"]');
+    if (composer === null) { throw new Error('Avatar fallback is outside the message composer'); }
+    const style = getComputedStyle(element);
+    const surfaceColor = getComputedStyle(composer).backgroundColor;
+    const surface = composite(surfaceColor, 'rgb(255, 255, 255)');
+    const background = composite(style.backgroundColor, `rgb(${surface.join(',')})`);
+    const foreground = composite(style.color, `rgb(${background.join(',')})`);
+    return { surface: contrast(background, surface), letter: contrast(foreground, background) };
+  });
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -74,17 +124,29 @@ test.describe('Layout', () => {
       await expect(picker).toBeHidden();
       return (r + g + b) / 3;
     };
-    const setDark = async (dark: boolean): Promise<void> => {
-      if (await page.locator('html').evaluate((element) => element.classList.contains('dark')) !== dark) {
-        await page.locator('[data-avatar-button]').click();
-        await page.getByRole('menuitem', { name: dark ? 'Dark Mode' : 'Light Mode' }).click();
-      }
-    };
-
-    await setDark(true);
+    await setDarkMode(page, true);
     expect(await pickerBrightness()).toBeLessThan(80);
-    await setDark(false);
+    await setDarkMode(page, false);
     expect(await pickerBrightness()).toBeGreaterThan(200);
+  });
+
+  test('avatar fallback remains readable in the built-in dark themes', async () => {
+    for (const [theme, minimumSurfaceContrast] of [['modern', 2], ['irc', 3]] as const) {
+      await openProfileSettings(page, 'appearance');
+      const themeSelect = page.getByTestId('theme-select');
+      await themeSelect.click();
+      await page.getByTestId(`theme-${theme}`).click();
+      await expect(themeSelect).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toBeHidden();
+      await setDarkMode(page, true);
+
+      const fallback = page.locator('[data-avatar-button] span.bg-muted');
+      await expect(fallback).toBeVisible();
+      const contrast = await avatarFallbackContrast(fallback);
+      expect(contrast.surface, `${theme} fallback/background contrast`).toBeGreaterThanOrEqual(minimumSurfaceContrast);
+      expect(contrast.letter, `${theme} fallback letter/background contrast`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test('dark mode is switched from the user menu, and kept after a reload', async () => {
